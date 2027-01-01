@@ -2,6 +2,13 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 2.1.0-alpha — Za horyzontem
+
+- Sześć krain po 200×200 (240 tys. pól), w tym Miedziane Pustkowia i Krainy Zaćmienia. Na Mapie świata wybierz Dalsze krainy. Pustkowia otwierają się po ukończeniu Aktu IV, a Zaćmienie po pokonaniu bossa Świątyni Cierni. Każda nowa kraina ma 98 oddziałów, 98 miejsc odkryć i 98 skrytek; własne sektory, przeszkody, krajobraz i kolory. Renderowanie i pamięć podręczna pozostają lokalne.
+- Nowe miejsca: ukryte zagadki z trzema odpowiedziami; poprawna odpowiedź daje dodatkowe złoto, EXP i relikt. Zdarzenia z wędrowcami: pomóż za surowce lub zbadaj bez pomocy. Wybór i nagroda są jednorazowe. Dziennik wypraw prowadzi do kamienia otwierającego świątynię, elity i sekretu.
+- Dwa nowe wejścia do lochów i drugie piętro każdego z sześciu lochów. W menu LOCH odczytaj kolejność znaków, dotknij nazwy runy i drużyna dojdzie do niej korytarzami. Zła kolejność resetuje postęp zagadki, a rozwiązanie tworzy trwały klucz. Po pokonaniu bossa pierwszego piętra użyj schodów; na drugim czekają cztery nowe spotkania i skarbiec zamknięty do zwycięstwa. Każde piętro ma oddzielną mapę odkryć i kolizje; powrót schodami lub wyjście do świata.
+- Zapis v17 migruje v1–16, zachowuje identyfikatory starych krain i lochów. Nowy postęp run, odkrycia i piętro są zapisywane. Testy modelu, dotyku i kolizji obejmują nowe krainy, zagadki, zdarzenia, schody, łupy i migrację; testy pakietu APK na emulatorze Androida. Fizyczne urządzenie zostaje na stabilnej wersji do kolejnego pełnego testu.
+
 ## 2.0.0-alpha — Żywa osada
 
 - Plan dalszych wydań i kryteria etapów: [roadmapa 2.0–2.5](docs/roadmap.md).

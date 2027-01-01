@@ -46,6 +46,29 @@ grep -q EMBER_INTRO_DISMISSED screenshots/logcat.txt
 grep -q EMBER_UPDATER_ANDROID_PASS screenshots/logcat.txt
 adb shell pidof "$PKG"
 adb exec-out screencap -p > screenshots/world-android.png
+# Prove the new world-map page works through actual Android touch input.
+tap_game() {
+  read -r tx ty < <(python3 - "$1" "$2" <<'PYCODE'
+import struct,sys
+b=open("screenshots/world-android.png","rb").read(24)
+w,h=struct.unpack(">II",b[16:24])
+s=min(w/1280,h/800)
+print(round((w-1280*s)/2+float(sys.argv[1])*s),round((h-800*s)/2+float(sys.argv[2])*s))
+PYCODE
+)
+  adb shell input tap "$tx" "$ty"
+}
+tap_game 1178 292
+sleep 1
+tap_game 680 131
+sleep 1
+adb logcat -d > screenshots/logcat.txt
+grep -q EMBER_WORLD_MAP_PAGE_1 screenshots/logcat.txt
+adb exec-out screencap -p > screenshots/expeditions-android.png
+tap_game 680 131
+sleep 1
+adb logcat -d > screenshots/logcat.txt
+grep -q EMBER_WORLD_MAP_PAGE_0 screenshots/logcat.txt
 # Check Godot script failures in the runtime log; test the actual packaged app, not only its editor project.
 if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION.*Godot|Failed to load script' screenshots/logcat.txt; then exit 1; fi
 echo EMBER_ANDROID_PASS

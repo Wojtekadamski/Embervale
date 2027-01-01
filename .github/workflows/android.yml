@@ -54,6 +54,10 @@ jobs:
           grep -q 'EMBER_FRONTIER: .*0 failed' /tmp/frontier.log
           godot --headless --script tests/expansion_test.gd | tee /tmp/expansion.log
           grep -q 'EMBER_EXPANSION: .*0 failed' /tmp/expansion.log
+          godot --headless --script tests/exploration_test.gd | tee /tmp/exploration.log
+          grep -q 'EMBER_EXPLORATION: .*0 failed' /tmp/exploration.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/exploration_ui.gd | tee /tmp/exploration-ui.log
+          grep -q EMBER_EXPLORATION_UI_PASS /tmp/exploration-ui.log
           godot --headless --script tests/ai_test.gd | tee /tmp/ai.log
           grep -q 'EMBER_AI: .*0 failed' /tmp/ai.log
           godot --headless --script tests/initiative_test.gd | tee /tmp/initiative.log
@@ -89,6 +93,9 @@ jobs:
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Tree.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/class_tree_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Gear.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/gear_variants_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Village.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/settlement_ui.gd
+          XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Exploration.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/exploration_ui.gd
+          test -s "$RUNNER_TEMP/Embervale-dungeon-floor-two.png"
+          test -s "$RUNNER_TEMP/Embervale-expedition-riddle.png"
           test -s "$RUNNER_TEMP/Embervale-living-settlement.png"
           test -s "$RUNNER_TEMP/Embervale-variant-comparison.png"
           test -s "$RUNNER_TEMP/Embervale-tree-mastery.png"
@@ -272,4 +279,4 @@ jobs:
             echo "Release already exists; refusing to overwrite published assets."
             exit 1
           fi
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, four acts, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, 200x200 worlds, streamed chunks and fog, expanded dungeons, multi-enemy frontier groups, tactical AUTO, attack animations, SPD initiative, four active heroes, settlement formation, fast travel, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, six realms, two new post-campaign kingdoms, six lower dungeon floors, rune keys, hidden riddles and encounters, four acts, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, 200x200 worlds, streamed chunks and fog, expanded dungeons, multi-enemy frontier groups, tactical AUTO, attack animations, SPD initiative, four active heroes, settlement formation, fast travel, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256

@@ -52,7 +52,7 @@ func run():
 	check(not Motion.segment_clear(split,Vector2(1,1),Vector2(2,2)),"diagonal corner blocked")
 	# Map 200x200: flood fill the actual scenery-aware navigable grid, verify all
 	# encounters, sites, resources, NPCs and gates remain reachable in each realm.
-	for r in 4:
+	for r in F.REALMS:
 		var grid:AStarGrid2D=nav if r==0 else game.world_collision_grid(r)
 		var seen:Dictionary={Vector2i(4,4):true};var queue:Array=[Vector2i(4,4)];var index:int=0
 		while index<queue.size():
@@ -63,8 +63,8 @@ func run():
 		for i in F.ids(r):
 			for p in [F.group(i).pos,F.cache(i).pos,F.site(i).pos]:
 				check(seen.has(Vector2i(C.point(p))),"reachable frontier objective "+str(r)+" "+str(i)+" "+str(p))
-		for i in range(r*8,r*8+8):check(seen.has(Vector2i(C.point(C.RESOURCES[i].pos))),"resource reachable")
-		for i in range(r*4,r*4+4):
+		for i in range(r*8,mini(r*8+8,C.RESOURCES.size())):check(seen.has(Vector2i(C.point(C.RESOURCES[i].pos))),"resource reachable")
+		for i in range(r*4,mini(r*4+4,C.ENEMIES.size())):
 			check(seen.has(Vector2i(C.point(C.ENEMIES[i].pos))),"enemy reachable")
 			check(seen.has(Vector2i(C.point(C.DISCOVERIES[i].pos))),"landmark reachable")
 		check(seen.has(Vector2i(C.point(D.MAPS[r].entry))),"dungeon entry reachable")

@@ -21,9 +21,9 @@ Cel: rozbudowany RPG dark fantasy na Androida, z osadą jako centrum przygotowa�
 
 ## 2.1 — Eksploracja
 
-- [ ] Nowe krainy 200×200 z unikalną estetyką, układem, biomami i drogami, harmonijnie połączone z istniejącą kampanią.
-- [ ] Rzadkie ukryte lokacje, zagadki terenowe, zdarzenia eksploracyjne, wartościowe punkty i mechanika odkrywania skarbów.
-- [ ] Wielopoziomowe lochy, klucze i odblokowywanie przejść, więcej sekretów, elit i nagród.
+- [x] Nowe krainy 200×200 z unikalną estetyką, układem, biomami i drogami, harmonijnie połączone z istniejącą kampanią.
+- [x] Rzadkie ukryte lokacje, zagadki terenowe, zdarzenia eksploracyjne, wartościowe punkty i mechanika odkrywania skarbów.
+- [x] Wielopoziomowe lochy, klucze i odblokowywanie przejść, więcej sekretów, elit i nagród.
 - Kryterium: każdy istotny cel osiągalny, brak przenikania przez teren, niezmienny lokalny zakres renderowania i ograniczenie pamięci podręcznej; zapis migracji map.
 
 ## 2.2 — Fabuła i relacje
@@ -49,7 +49,7 @@ Cel: rozbudowany RPG dark fantasy na Androida, z osadą jako centrum przygotowa�
 
 ## 2.5 — Dopracowanie i testy na urządzeniach
 
-- [ ] Testy i dostrojenie wydajności na fizycznym Xiaomi Pad 8 Pro (po udostępnieniu ADB), różnych rozdzielczościach, kontrolerze GameSir Cyclone 2.
+- [ ] Testy i dostrojenie wydajności pełnej wersji na fizycznym Xiaomi Pad 8 Pro (po udostępnieniu ADB; wydania pośrednie wyłącznie na emulatorze), różnych rozdzielczościach, kontrolerze GameSir Cyclone 2.
 - [ ] Czytelne UI, dotyk, ergonomia kontrolera, samouczek, animacje i ustawienia dostępności.
 - [ ] Balans różnych trudności, stabilna aktualizacja i weryfikacja migracji na istniejącym zapisie.
 - Kryterium: brak utraty postępu po aktualizacji, podpisany APK, testy urządzenia i udokumentowane poprawki.

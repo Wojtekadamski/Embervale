@@ -1,6 +1,6 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 16
+const VERSION = 17
 const Village=preload("res://scripts/settlement_data.gd")
 const Kit=preload("res://scripts/gear_variants.gd")
 const Classes=preload("res://scripts/class_tree.gd")
@@ -36,7 +36,9 @@ const REGIONS=[
 	{"name":"Dolina Żaru","subtitle":"Zielone lasy i pierwsza osada","npc":"Starsza Elara","task":"Pomoc dla osady","desc":"Zbierz cztery złoża w Dolinie Żaru.","resource_count":4,"reward":65},
 	{"name":"Srebrne Przełęcze","subtitle":"Śnieg, kryształ i lodowa forteca","npc":"Kapitan Orin","task":"Zaginiony patrol","desc":"Pokonaj dwa pierwsze wrogie oddziały.","resource_count":0,"reward":120},
 	{"name":"Popielne Ruiny","subtitle":"Spękane ziemie i serce pradawnej klątwy","npc":"Archiwistka Nyra","task":"Echa przeszłości","desc":"Zbierz trzy złoża i pokonaj dwa oddziały.","resource_count":3,"reward":200},
-	{"name":"Zatopione Królestwo","subtitle":"Mokradła, zatopione ruiny i pradawna korona","npc":"Przewoźniczka Selene","task":"Ślady topielców","desc":"Zbierz trzy złoża i pokonaj dwie straże.","resource_count":3,"reward":260}
+	{"name":"Zatopione Królestwo","subtitle":"Mokradła, zatopione ruiny i pradawna korona","npc":"Przewoźniczka Selene","task":"Ślady topielców","desc":"Zbierz trzy złoża i pokonaj dwie straże.","resource_count":3,"reward":260},
+	{"name":"Miedziane Pustkowia","subtitle":"Ciernie, rdzawy piach i kamienne rozpadliny","npc":"Kartograf Ivar","task":"Świątynia Cierni","desc":"Zbadaj Kamień Cierni i pokonaj straż świątyni."},
+	{"name":"Krainy Zaćmienia","subtitle":"Czarne kryształy, zorza i gwiezdne ruiny","npc":"Astronomka Lyra","task":"Obserwatorium Nocy","desc":"Odkryj Kamień Zaćmienia i otwórz dolne piętro."}
 ]
 const RESEARCH=[
 	{"name":"Taktyka","effect":"+4 ataku całej drużynie / poziom","gold":70,"wood":25,"stone":20},
@@ -127,6 +129,7 @@ var world_return:Vector2=Vector2(4,4)
 var dungeon_defeated:Array=[]
 var dungeon_chests:Array=[]
 var dungeon_traps:Array=[]
+var rune_progress:Array=[0,0,0,0,0,0]
 var position:Vector2=Vector2(4,4)
 var hp:Array=[]
 var quest:int=0
@@ -169,7 +172,7 @@ func near_story_npc()->bool:
 	return battle<0 and dungeon<0 and position.distance_to(NPC_POS)<=1.45
 
 func choose_act(i:int)->bool:
-	if not near_story_npc() or i<0 or i>1 or act_choices[region]>=0:return false
+	if region>=4 or not near_story_npc() or i<0 or i>1 or act_choices[region]>=0:return false
 	act_choices[region]=i
 	return true
 
@@ -843,14 +846,39 @@ func begin_frontier(i:int)->bool:
 
 var frontier_event:String=""
 
-func discover_frontier(i:int,risk:bool=false)->bool:
+func solve_frontier(i:int,answer:int)->bool:
+	if i<0 or i>=Frontier.TOTAL or not Frontier.secret(i) or answer<0 or answer>2:return false
+	if position.distance_to(point(Frontier.site(i).pos))>1.5 or frontier_sites.has(i) or dungeon>=0 or battle>=0 or Frontier.realm(i)!=region:return false
+	if answer!=Frontier.riddle(i).answer:
+		frontier_event="Runy milczą. Spróbuj ponownie."
+		return false
+	return discover_frontier(i,false,true)
+
+func assist_frontier(i:int)->bool:
+	if i<0 or i>=Frontier.TOTAL or not Frontier.event(i):return false
+	return discover_frontier(i,false,false,true)
+
+func discover_frontier(i:int,risk:bool=false,solved:bool=false,assisted:bool=false)->bool:
 	if battle>=0 or dungeon>=0 or i<0 or i>=Frontier.TOTAL or Frontier.realm(i)!=region or frontier_sites.has(i):return false
 	var d:Dictionary=Frontier.site(i)
+	if Frontier.secret(i) and not solved:return false
 	if (risk and d.camp) or position.distance_to(point(d.pos))>1.5:return false
+	if assisted:
+		if not Frontier.event(i) or not can_pay(Frontier.event_data(i).cost):return false
+		spend(Frontier.event_data(i).cost)
 	frontier_sites.append(i)
 	frontier_event="Odkrycie zapisane."
 	var reward:Array=d.reward.duplicate()
-	if risk:
+	if solved and Frontier.secret(i):
+		reward[0]+=int(reward[0]);reward[3]+=60
+		grant_item(15,true)
+		frontier_event="Zagadka rozwiązana! Ukryty relikt, podwójne złoto i +60 EXP."
+	elif assisted:
+		var event:Dictionary=Frontier.event_data(i)
+		reward[3]+=event.xp
+		grant_item(event.loot,true)
+		frontier_event="Wędrowcy dziękują. Dodatkowy EXP i rzadki przedmiot."
+	elif risk:
 		if randi_range(0,1)==1:
 			reward[0]+=int(reward[0]) # hidden stash
 			reward[3]+=20
@@ -953,7 +981,7 @@ func tactical_copy():
 	var c=get_script().new()
 	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total"]:
 		c.set(key,get(key))
-	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","rune_progress","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
 		c.set(key,get(key).duplicate(true))
 	c.simulation=true
 	return c
@@ -1305,7 +1333,9 @@ static func discovery_region(i:int)->int:
 	return floori(i/4.0)
 
 func highest_region()->int:
-	if defeated.has(3) and defeated.has(7) and defeated.has(11) and act_claimed[2]>0:return 3
+	if defeated.has(3) and defeated.has(7) and defeated.has(11) and act_claimed[2]>0:
+		if defeated.has(15) and act_claimed[3]>0:return 5 if dungeon_defeated.has(Dungeon.entrance_boss(4)) else 4
+		return 3
 	if defeated.has(7) and defeated.has(3): return 2
 	if defeated.has(3): return 1
 	return 0
@@ -1449,7 +1479,30 @@ func begin(i:int)->bool:
 	return true
 
 func dungeon_unlocked(i:int)->bool:
-	return i>=0 and i<Dungeon.MAPS.size() and i<=highest_region() and discovered.has(int(Dungeon.MAPS[i].required))
+	if i<0 or i>=Frontier.REALMS or i>highest_region():return false
+	return frontier_sites.has(Frontier.ids(i)[2]) if i>=4 else discovered.has(int(Dungeon.MAPS[i].required))
+
+func activate_rune(i:int)->bool:
+	if dungeon<0 or dungeon>=Frontier.REALMS or battle>=0 or i<0 or i>=3 or rune_progress[dungeon]>=3:return false
+	if position.distance_to(Dungeon.RUNES[i])>1.25:return false
+	var expected:int=Dungeon.RUNE_ORDER[dungeon][rune_progress[dungeon]]
+	rune_progress[dungeon]=rune_progress[dungeon]+1 if i==expected else (1 if i==Dungeon.RUNE_ORDER[dungeon][0] else 0)
+	return true
+
+func lower_unlocked(r:int)->bool:
+	return r>=0 and r<Frontier.REALMS and rune_progress[r]==3 and dungeon_defeated.has(Dungeon.entrance_boss(r))
+
+func change_floor()->bool:
+	if dungeon<0 or battle>=0:return false
+	if dungeon<Frontier.REALMS:
+		if not lower_unlocked(dungeon) or position.distance_to(Dungeon.STAIR)>1.3:return false
+		dungeon+=Frontier.REALMS
+		position=Vector2(3,3)
+	else:
+		if position.distance_to(Vector2(3,3))>1.3:return false
+		dungeon-=Frontier.REALMS
+		position=Dungeon.STAIR
+	return true
 
 func enter_dungeon(i:int)->bool:
 	if dungeon>=0 or battle>=0 or i!=region or not dungeon_unlocked(i):return false
@@ -1481,7 +1534,7 @@ func enemy_data(id:int)->Dictionary:
 	return e
 
 func dungeon_outer_cleared(i:int)->bool:
-	return dungeon_defeated.has(i*4+3)
+	return dungeon_defeated.has(i*4+3) if i<4 else dungeon_defeated.has(Dungeon.entrance_boss(i))
 
 func dungeon_cleared(i:int)->bool:
 	return i>=0 and i<Dungeon.MAPS.size() and Dungeon.enemy_ids(i).all(func(j):return dungeon_defeated.has(j))
@@ -1503,6 +1556,7 @@ func begin_dungeon(i:int)->bool:
 
 func open_chest(i:int)->bool:
 	if dungeon<0 or battle>=0 or i<0 or i>=Dungeon.CHESTS.size() or Dungeon.chest_dungeon(i)!=dungeon or dungeon_chests.has(i):return false
+	if dungeon>=Frontier.REALMS and i==Dungeon.chest_ids(dungeon)[-1] and not dungeon_cleared(dungeon):return false
 	var c:Dictionary=Dungeon.CHESTS[i]
 	if position.distance_to(point(c.pos))>0.85:return false
 	dungeon_chests.append(i)
@@ -1703,14 +1757,14 @@ func advance_quest():
 		gold+=400
 
 func side_ready(i:int)->bool:
-	if i<0 or i>=REGIONS.size():return false
+	if i<0 or i>=4:return false
 	var n:int=gathered.filter(func(j): return resource_region(j)==i).size()
 	if n<int(REGIONS[i].resource_count):return false
 	if i==0:return true
 	return defeated.has(i*4) and defeated.has(i*4+1)
 
 func interact_npc()->int:
-	if dungeon>=0 or battle>=0 or position.distance_to(NPC_POS)>1.45:return -1
+	if region>=4 or dungeon>=0 or battle>=0 or position.distance_to(NPC_POS)>1.45:return -1
 	if sidequests[region]==0:
 		sidequests[region]=1
 		return 1
@@ -1793,6 +1847,15 @@ func act_target(realm:int)->Dictionary:
 	return {"done":true,"goal":"Brak dalszego celu"}
 
 func task_target(i:int)->Dictionary:
+	if region>=4 and i in [1,2,3]:
+		var site:int=Frontier.ids(region)[2 if i!=3 else 4]
+		var g:Dictionary=Frontier.site(site)
+		if not frontier_sites.has(site):return {"kind":"frontier_site","id":site,"region":region,"pos":point(g.pos),"goal":"Zbadaj: "+g.name,"done":false}
+		if i==1 and not dungeon_cleared(region):return {"kind":"gate","id":region,"region":region,"pos":point(Dungeon.MAPS[region].entry),"goal":"Wejdź do lochu i pokonaj straż","done":false}
+		if i==2 and not frontier_defeated.has(Frontier.ids(region)[7]):
+			var enemy:int=Frontier.ids(region)[7]
+			return {"kind":"frontier_enemy","id":enemy,"region":region,"pos":point(Frontier.group(enemy).pos),"goal":"Pokonaj elitę: "+Frontier.group(enemy).name,"done":false}
+		return {"done":true,"goal":"Cel wyprawy ukończony"}
 	match i:
 		0:
 			match quest:
@@ -1874,7 +1937,7 @@ func is_explored(r:int,p:Vector2)->bool:
 	return explored_lookup.has(Frontier.chunk_id(r,p))
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"village_buildings":village_buildings.duplicate(),"worker_total":worker_total,"workers":workers.duplicate(),"potions":potions,"brewed_total":brewed_total,"caravan_route":caravan_route,"caravan_remaining":caravan_remaining,"caravan_completed":caravan_completed,"tempered_total":tempered_total,"village_contracts":village_contracts.duplicate(),"village_goals":village_goals.duplicate(),"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"rune_progress":rune_progress.duplicate(),"village_buildings":village_buildings.duplicate(),"worker_total":worker_total,"workers":workers.duplicate(),"potions":potions,"brewed_total":brewed_total,"caravan_route":caravan_route,"caravan_remaining":caravan_remaining,"caravan_completed":caravan_completed,"tempered_total":tempered_total,"village_contracts":village_contracts.duplicate(),"village_goals":village_goals.duplicate(),"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -1988,9 +2051,12 @@ func restore(original:Dictionary)->bool:
 		data.village_buildings=[0,0,0,0];data.worker_total=2;data.workers=[0,0,0];data.potions=0;data.brewed_total=0
 		data.caravan_route=-1;data.caravan_remaining=0.0;data.caravan_completed=0;data.tempered_total=0
 		data.village_contracts=[0,0,0,0,0,0];data.village_goals=[0,0,0,0,0,0];data.version=16
+	if data.get("version")==16:
+		data.rune_progress=[0,0,0,0,0,0];data.version=17
 	if data.get("version")!=VERSION:return false
+	if not valid_fixed(data.get("rune_progress"),Frontier.REALMS,0,3):return false
 	if not data.get("auto_battle",false) is bool or not data.get("battle_fast",false) is bool:return false
-	if not valid_ids(data.get("explored_chunks"),4*Frontier.CHUNKS*Frontier.CHUNKS,4*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),196,196):return false
+	if not valid_ids(data.get("explored_chunks"),Frontier.REALMS*Frontier.CHUNKS*Frontier.CHUNKS,Frontier.REALMS*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),Dungeon.MAPS.size()*49,Dungeon.MAPS.size()*49):return false
 	for key in ["frontier_defeated","frontier_sites","frontier_caches"]:
 		if not valid_ids(data.get(key),Frontier.TOTAL,Frontier.TOTAL):return false
 	if not valid_fixed(data.get("attributes"),HEROES.size()*6,0,ATTRIBUTE_CAP) or not valid_int(data.get("tracked_task",0),0,4):return false
@@ -2029,7 +2095,7 @@ func restore(original:Dictionary)->bool:
 	if not data.get("auto_skills",true) is bool:return false
 	for key in ["gold","wood","stone","xp","points"]:
 		if not valid_int(data.get(key),0,1000000):return false
-	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,6) or not valid_int(data.get("region"),0,3):return false
+	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,6) or not valid_int(data.get("region"),0,Frontier.REALMS-1):return false
 	if not valid_fixed(data.get("tree_ranks"),HEROES.size()*2,0,3):return false
 	if not data.get("pos") is Array or data.pos.size()!=2:return false
 	if not valid_int(data.get("dungeon"),-1,Dungeon.MAPS.size()-1) or not valid_fixed(data.get("item_counts"),Loot.ITEMS.size(),0,999) or not valid_fixed(data.get("equipment"),HEROES.size()*3,-1,Loot.ITEMS.size()-1):return false
@@ -2078,6 +2144,8 @@ func restore(original:Dictionary)->bool:
 	for i in Chronicle.TALES.size():
 		if data.tale_choices[i]>=0 and (not data.discovered.map(func(n):return int(n)).has(Chronicle.TALES[i].site) or (i%2==1 and data.tale_choices[i-1]<0)):return false
 	if data.party.is_empty() or not data.party.all(func(i):return data.owned.has(i)):return false
+	for key in ["dungeon_defeated","dungeon_chests","dungeon_traps","frontier_sites"]:
+		data[key]=data[key].map(func(n):return int(n))
 	var normalized_defeated:Array=data.defeated.map(func(n):return int(n))
 	var unlocked:int=2 if normalized_defeated.has(7) and normalized_defeated.has(3) else 1 if normalized_defeated.has(3) else 0
 	if unlocked==2 and normalized_defeated.has(11) and data.act_claimed[2]>0:unlocked=3
@@ -2085,22 +2153,33 @@ func restore(original:Dictionary)->bool:
 		if data.act_choices[i]>=0 or data.act_claimed[i]>0:return false
 	if data.act_claimed[2]>0 and not normalized_defeated.has(11):return false
 	if data.act_claimed[3]>0 and not normalized_defeated.has(15):return false
+	if unlocked==3 and normalized_defeated.has(15) and data.act_claimed[3]>0:
+		unlocked=5 if data.dungeon_defeated.has(Dungeon.entrance_boss(4)) else 4
 	if data.region>unlocked or data.discovered.any(func(i):return discovery_region(int(i))>unlocked):return false
 	if old_map:
 		# The previous whole 60x60 atlas was visible; keep that visibility in unlocked realms.
-		for r in range(unlocked+1):
+		for r in range(mini(unlocked+1,4)):
 			for y in 6:
 				for x in 6:data.explored_chunks.append(r*Frontier.CHUNKS*Frontier.CHUNKS+y*Frontier.CHUNKS+x)
-	if data.explored_chunks.any(func(i):return Frontier.chunk_realm(int(i))>unlocked) or data.get("dungeon_seen",[]).any(func(i):return floori(int(i)/49.0)>unlocked):return false
+	if data.explored_chunks.any(func(i):return Frontier.chunk_realm(int(i))>unlocked) or data.get("dungeon_seen",[]).any(func(i):return Dungeon.realm(floori(int(i)/49.0))>unlocked):return false
 	for key in ["frontier_defeated","frontier_sites","frontier_caches"]:
 		if data[key].any(func(i):return Frontier.realm(int(i))>unlocked):return false
+	for realm_id in Frontier.REALMS:
+		if realm_id>unlocked and data.rune_progress[realm_id]>0:return false
+		for di in [realm_id,realm_id+Frontier.REALMS]:
+			if di<4:continue
+			var has_content:bool=Dungeon.enemy_ids(di).any(func(n):return data.dungeon_defeated.has(n)) or Dungeon.chest_ids(di).any(func(n):return data.dungeon_chests.has(n)) or Dungeon.trap_ids(di).any(func(n):return data.dungeon_traps.has(n))
+			if has_content and (realm_id>unlocked or (di>=Frontier.REALMS and (data.rune_progress[realm_id]!=3 or not data.dungeon_defeated.has(Dungeon.entrance_boss(realm_id))))):return false
 	if data.dungeon<0 and not Frontier.passable(Vector2i(point(data.pos).round()),int(data.region)):
 		# Old edge positions (including zero) relocate to the nearest traversable cell.
 		data.pos=[Frontier.nearest_walkable(point(data.pos),int(data.region)).x,Frontier.nearest_walkable(point(data.pos),int(data.region)).y]
 	if data.dungeon>=0:
-		if int(data.dungeon)!=int(data.region) or not Dungeon.passable(int(data.dungeon),Vector2i(roundi(data.pos[0]),roundi(data.pos[1]))):return false
+		if Dungeon.realm(int(data.dungeon))!=int(data.region) or not Dungeon.passable(int(data.dungeon),Vector2i(roundi(data.pos[0]),roundi(data.pos[1]))):return false
 		var found:Array=data.discovered.map(func(n):return int(n))
-		if not found.has(int(Dungeon.MAPS[int(data.dungeon)].required)):return false
+		var realm_id:int=int(data.region)
+		if realm_id<4 and not found.has(int(Dungeon.MAPS[realm_id].required)):return false
+		if realm_id>=4 and not data.frontier_sites.has(Frontier.ids(realm_id)[2]):return false
+		if int(data.dungeon)>=Frontier.REALMS and (data.rune_progress[realm_id]!=3 or not data.dungeon_defeated.has(Dungeon.entrance_boss(realm_id))):return false
 	if not legacy:
 		if not data.get("hp") is Array or data.hp.size()!=HEROES.size():return false
 		for i in HEROES.size():
@@ -2151,6 +2230,7 @@ func restore(original:Dictionary)->bool:
 	equipment=normalized_equipment
 	equipment_rolls=normalized_rolls
 	item_variants=normalized_variants
+	rune_progress=data.rune_progress.map(func(n):return int(n))
 	dungeon=int(data.dungeon)
 	world_return=point(data.world_return)
 	dungeon_defeated=data.dungeon_defeated.map(func(n):return int(n))

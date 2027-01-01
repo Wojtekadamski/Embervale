@@ -1,6 +1,8 @@
 extends SceneTree
 const C=preload("res://scripts/campaign.gd")
 const S=preload("res://scripts/story_data.gd")
+const D=preload("res://scripts/dungeon_data.gd")
+const F=preload("res://scripts/frontier_data.gd")
 const AI=preload("res://scripts/tactical_ai.gd")
 var checks:int=0
 var failures:int=0
@@ -80,6 +82,42 @@ func play_branch(branch:int,trained:bool=false):
 	bad=c.snapshot()
 	bad.act_claimed[2]=0
 	check(not saved.restore(bad),"reject region bypass")
+	if trained and branch==0:
+		# Actual endgame, no modified HP, attack, level, or foe values. Player can
+		# return to their settlement between floors; gear and XP are earned.
+		for r in [4,5]:
+			check(c.travel(r),"new campaign expedition "+str(r))
+			var marker:int=F.ids(r)[2]
+			c.position=C.point(F.site(marker).pos)
+			check(c.discover_frontier(marker),"new gate key")
+			var secret:int=F.ids(r)[4]
+			c.position=C.point(F.site(secret).pos)
+			check(c.solve_frontier(secret,F.riddle(secret).answer),"earned secret")
+			c.travel(0);invest(c,true);c.travel(r)
+			c.position=C.point(D.MAPS[r].entry)
+			check(c.enter_dungeon(r),"expedition dungeon")
+			for floor_id in [r,r+6]:
+				for id in D.enemy_ids(floor_id):
+					c.position=C.point(D.ENEMIES[id].pos)
+					check(c.begin_dungeon(id),"new floor fight "+str(id))
+					for j in 800:
+						if c.battle<0:break
+						if c.enemy_due():c.take_enemy_turn();continue
+						var choice:Dictionary=AI.choose(c)
+						if choice.is_empty():break
+						c.take_action(choice.hero,choice.kind)
+					check(c.dungeon_defeated.has(id),"earned victory "+str(id))
+					if not c.dungeon_defeated.has(id):return
+				if floor_id==r:
+					for k in D.RUNE_ORDER[r]:
+						c.position=D.RUNES[k];check(c.activate_rune(k),"earned key")
+					c.position=D.STAIR
+					check(c.change_floor(),"earned lower floor access")
+				else:
+					c.position=C.point(D.CHESTS[D.chest_ids(floor_id)[-1]].pos)
+					check(c.open_chest(D.chest_ids(floor_id)[-1]),"earned lower vault")
+			check(c.leave_dungeon(),"leave expedition")
+		check(c.highest_region()==5 and c.dungeon_cleared(11),"both expeditions completed")
 func _initialize():
 	play_branch(0)
 	play_branch(1)
