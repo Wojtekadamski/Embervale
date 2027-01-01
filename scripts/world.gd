@@ -4,7 +4,12 @@ const SAVE="user://embervale-v1.json"
 const INK=Color("#142d30")
 const GOLD=Color("#eac477")
 const PAPER=Color("#e8f0d7")
-const GRASS=[Color("#486c48"),Color("#557b50"),Color("#587e55"),Color("#4e7450")]
+const HERO_ART:Texture2D=preload("res://assets/pixel/heroes.png")
+const ENEMY_ART:Texture2D=preload("res://assets/pixel/enemies.png")
+const OBJECT_ART:Texture2D=preload("res://assets/pixel/objects.png")
+const TERRAIN_ART:Texture2D=preload("res://assets/pixel/terrain.png")
+const CELL=96
+const ENEMY_HEIGHTS=[40,48,53,64,43,54,54,64,45,56,52,68]
 const N=25
 const TILE=Vector2(58,29)
 const CENTER=Vector2(640,412)
@@ -28,8 +33,11 @@ var update_url:String=""
 var roster_page:int=0
 var selected_hero:int=0
 var approaching_npc:bool=false
+var hero_facing:float=1.0
+var is_walking:bool=false
 
 func _ready():
+	texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	update_checker=preload("res://scripts/update_check.gd").new()
 	add_child(update_checker)
 	update_checker.completed.connect(func(message:String,url:String):
@@ -66,6 +74,7 @@ func _process(dt):
 	toast_time=maxf(0,toast_time-dt)
 	flash=maxf(0,flash-dt)
 	if state.battle>=0 and modal=="":
+		is_walking=false
 		battle_timer+=dt
 		if battle_timer>=0.76:
 			battle_timer=0
@@ -87,7 +96,12 @@ func _process(dt):
 			target=state.position+v*0.9
 			approaching_npc=false
 		target=target.clamp(Vector2(1,1),Vector2(23,23))
+		var before:Vector2=state.position
 		state.position=state.position.move_toward(target,dt*3.1)
+		is_walking=before.distance_to(state.position)>0.001
+		if is_walking:
+			var dir:Vector2=state.position-before
+			if absf(dir.x-dir.y)>0.005:hero_facing=signf(dir.x-dir.y)
 		if approaching_npc and state.position.distance_to(Campaign.NPC_POS)<1.15:
 			approaching_npc=false
 			target=state.position
@@ -127,11 +141,16 @@ func shape(p:Vector2,r:Vector2,c:Color):
 
 func box(r:Rect2,c:Color,edge:Color=Color("#6f947a"),radius:int=12):
 	var s=StyleBoxFlat.new()
-	s.bg_color=c
-	s.border_color=edge
+	s.bg_color=c.lerp(Color("#292435"),0.42)
+	s.border_color=edge.lerp(Color("#bea275"),0.30)
 	s.set_border_width_all(2)
-	s.set_corner_radius_all(radius)
+	s.set_corner_radius_all(mini(radius,4))
 	draw_style_box(s,r)
+	if r.size.x>=85 and r.size.y>=26:
+		# Two-pixel engraved upper edge and restrained gold corner details.
+		draw_line(r.position+Vector2(7,4),r.position+Vector2(r.size.x-7,4),Color(0.82,0.68,0.45,0.22),1)
+		draw_rect(Rect2(r.position+Vector2(3,3),Vector2(3,3)),s.border_color.lightened(.20))
+		draw_rect(Rect2(r.end-Vector2(6,6),Vector2(3,3)),s.border_color.lightened(.12))
 
 func txt(s:String,p:Vector2,size:int=20,c:Color=PAPER):
 	draw_string(font,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,c)
@@ -141,7 +160,7 @@ func centered(s:String,r:Rect2,size:int=20,c:Color=PAPER):
 	txt(s,Vector2(r.position.x+(r.size.x-w)/2,r.position.y+(r.size.y+size*0.7)/2),size,c)
 
 func button(id:String,r:Rect2,label:String,active:bool=true,accent:bool=false):
-	box(r,Color("#32695e") if accent else Color("#1b3d3f") if active else Color("#243339"),GOLD if accent else Color("#72927b") if active else Color("#4b5553"),11)
+	box(r,Color("#42675d") if accent and active else Color("#293744") if active else Color("#252933"),GOLD if accent and active else Color("#8e9381") if active else Color("#4b5553"),11)
 	centered(label,r,19,Color("#fff0bb") if active else Color("#a1a8a0"))
 	if active: buttons.append({"id":id,"rect":r})
 
@@ -151,155 +170,85 @@ func hpbar(p:Vector2,w:float,value:float,c:Color=Color("#8fd186")):
 
 func grass_cell(x:int,y:int):
 	var p=iso(Vector2(x,y))
-	if p.x<-65 or p.x>1345 or p.y<-90 or p.y>890: return
+	if p.x<-65 or p.x>1345 or p.y<-90 or p.y>890:return
 	var h:int=posmod(x*7919+y*6323+x*y*113,29)
-	var palette:Array=[GRASS,[Color("#77979d"),Color("#95b2b5"),Color("#859ea4"),Color("#b2c7c2")],[Color("#775454"),Color("#695052"),Color("#845d50"),Color("#936b55")]][state.region]
-	var col:Color=palette[h%4]
-	if x==0 or y==0 or x==24 or y==24:
-		col=[Color("#347579"),Color("#b1d6e0"),Color("#bf673e")][state.region] if h%2==0 else [Color("#3d8585"),Color("#8dbbcf"),Color("#e28a50")][state.region]
-	elif (abs(y-4)<=0 and x<=21) or (x==9 and y<19) or (y==17 and x>=9):
-		col=[Color("#aa9b6b"),Color("#a3a99d"),Color("#a18968")][state.region] if h%2==0 else [Color("#b2a778"),Color("#b9bfba"),Color("#b39573")][state.region]
+	var kind:int=0
+	if x<=0 or y<=0 or x>=24 or y>=24:
+		kind=3
+	elif (y==4 and x<=21) or (x==9 and y<19) or (y==17 and x>=9):
+		kind=1
 	elif x>=18 and y>=14:
-		col=[Color("#596a69"),Color("#788894"),Color("#615159")][state.region] if h%2==0 else [Color("#536363"),Color("#6a828e"),Color("#68515a")][state.region]
-	shape(p,Vector2(59,30),col)
-	# Subtle tile bevels and region-specific surface detail.
-	if h%2==0: draw_line(p+Vector2(-58,0),p+Vector2(0,-29),col.lightened(0.10),1,true)
-	if state.region==2 and h%6==0:
-		draw_line(p+Vector2(-20,-2),p+Vector2(-3,4),Color("#c68d64"),2,true)
-		draw_line(p+Vector2(-3,4),p+Vector2(14,-4),Color("#c68d64"),2,true)
-	if h%3==0:
-		for j in 3:
-			var o=Vector2((j-1)*11,((h+j*3)%11)-7)
-			draw_line(p+o,p+o+Vector2(-2,-6),col.lightened(0.25),2,true)
-	if h%11==0 and x>1 and y>1:
-		draw_circle(p+Vector2(-8,3),2.3,Color("#e8c580"))
-		draw_circle(p+Vector2(8,-4),2.0,Color("#f0d5aa"))
+		kind=2
+	var src=Rect2((h%4)*60,(state.region*4+kind)*30,60,30)
+	draw_texture_rect_region(TERRAIN_ART,Rect2(p-Vector2(60,30),Vector2(120,60)),src)
+
+func art(tex:Texture2D,id:int,p:Vector2,scale:float=1.5,flip:float=1.0,tint:Color=Color.WHITE):
+	var src=Rect2((id%4)*CELL,floori(id/4.0)*CELL,CELL,CELL)
+	# Atlas silhouettes are bottom-center anchored. Flip around that exact point.
+	draw_set_transform(p.round(),0,Vector2(scale*flip,scale))
+	draw_texture_rect_region(tex,Rect2(-CELL/2.0,-CELL,CELL,CELL),src,tint)
+	draw_set_transform(Vector2.ZERO)
+
+func shadow(p:Vector2,radius:float):
+	draw_set_transform(p.round(),0,Vector2(1.0,0.37))
+	draw_circle(Vector2.ZERO,radius,Color(0.05,0.08,0.09,0.33))
+	draw_set_transform(Vector2.ZERO)
 
 func tree(p:Vector2,k:int=0):
-	draw_set_transform(p+Vector2(0,2),0,Vector2(1,0.42))
-	draw_circle(Vector2.ZERO,24,Color(0.08,0.16,0.12,0.32))
-	draw_set_transform(Vector2.ZERO)
-	draw_rect(Rect2(p+Vector2(-5,-28),Vector2(10,28)),Color("#75513b"))
-	for j in 3:
-		var y=-20-j*16
-		var w=28-j*5
-		poly([p+Vector2(-w,y+9),p+Vector2(0,y-26),p+Vector2(w,y+9),p+Vector2(3,y+15)],Color("#274b42") if j==0 else Color("#347455") if j==1 else Color("#579661"))
-		poly([p+Vector2(0,y-26),p+Vector2(w,y+9),p+Vector2(3,y+15)],Color("#285848"))
-	if state.region==1:
-		for j in 3:
-			var y=-20-j*16
-			var w=28-j*5
-			poly([p+Vector2(-w+4,y+1),p+Vector2(0,y-26),p+Vector2(w-5,y+1),p+Vector2(0,y-5)],Color("#dce8df"))
-	elif state.region==2:
-		draw_line(p+Vector2(0,-5),p+Vector2(0,-66),Color("#704343"),9,true)
-		draw_line(p+Vector2(-18,-31),p+Vector2(0,-43),Color("#d99465"),4,true)
-		draw_line(p+Vector2(0,-39),p+Vector2(21,-54),Color("#d99465"),4,true)
-	else:
-		draw_circle(p+Vector2(-11,-28),3,Color("#e4b46a"))
-		draw_circle(p+Vector2(9,-43),2,Color("#edc88c"))
+	shadow(p,28)
+	art(OBJECT_ART,6+state.region,p,1.52)
 
 func rock(p:Vector2):
-	shape(p+Vector2(0,6),Vector2(25,11),Color(0.1,0.19,0.18,0.45))
-	poly([p+Vector2(-20,5),p+Vector2(-17,-18),p+Vector2(4,-29),p+Vector2(23,-10),p+Vector2(18,9),p+Vector2(-5,12)],Color("#8b9b93"))
-	poly([p+Vector2(4,-29),p+Vector2(23,-10),p+Vector2(18,9),p+Vector2(-5,12),p+Vector2(0,-6)],Color("#556e69"))
-	draw_line(p+Vector2(-17,-18),p+Vector2(4,-29),Color("#c8d3b6"),2,true)
-	if state.region!=0:
-		var gem:Color=Color("#afecff") if state.region==1 else Color("#f0ad76")
-		poly([p+Vector2(-7,-8),p+Vector2(-10,-31),p+Vector2(0,-43),p+Vector2(12,-27),p+Vector2(8,-5)],gem)
-		poly([p+Vector2(0,-43),p+Vector2(12,-27),p+Vector2(8,-5),p+Vector2(2,-23)],gem.darkened(0.34))
+	shadow(p,19)
+	art(OBJECT_ART,10 if state.region==1 else 9,p,1.45)
 
 func house(p:Vector2,i:int):
-	var h:float=(57 if i==0 else 36)+float(state.building_levels[i]-1)*4
-	var w:float=39 if i==0 else 29
-	shape(p,Vector2(w+14,21),Color("#3b5140"))
-	poly([p+Vector2(-w,-12),p+Vector2(0,4),p+Vector2(0,-h),p+Vector2(-w,-h-16)],Color("#d4ba91"))
-	poly([p+Vector2(0,4),p+Vector2(w,-12),p+Vector2(w,-h-16),p+Vector2(0,-h)],Color("#a99172"))
-	var roof=Color("#af624d") if i!=0 else Color("#699b94")
-	poly([p+Vector2(-w-7,-h-15),p+Vector2(0,-h-37),p+Vector2(w+7,-h-15),p+Vector2(0,-h+5)],roof)
-	poly([p+Vector2(0,-h-37),p+Vector2(w+7,-h-15),p+Vector2(0,-h+5)],roof.darkened(0.29))
-	# Stone foundation, timber frame, warm windows, tiled roof and chimney.
-	draw_line(p+Vector2(-w,-12),p+Vector2(0,4),Color("#72694f"),4,true)
-	draw_line(p+Vector2(0,4),p+Vector2(w,-12),Color("#64563e"),4,true)
-	draw_line(p+Vector2(-w,-h-12),p+Vector2(-w,-12),Color("#7e5d43"),3,true)
-	draw_line(p+Vector2(0,-h),p+Vector2(0,4),Color("#715840"),3,true)
-	draw_line(p+Vector2(w,-h-12),p+Vector2(w,-12),Color("#725a43"),3,true)
-	for j in 3:
-		draw_line(p+Vector2(-w-2+j*9,-h-17-j*5),p+Vector2(j*9,-h+1-j*5),roof.darkened(.22),1,true)
-	draw_rect(Rect2(p+Vector2(-15,-21),Vector2(13,20)),Color("#514935"))
-	draw_rect(Rect2(p+Vector2(-27,-h-1),Vector2(10,13)),Color("#614b35"))
-	draw_rect(Rect2(p+Vector2(-25,-h+1),Vector2(6,9)),GOLD)
-	draw_rect(Rect2(p+Vector2(12,-h+3),Vector2(11,12)),Color("#63503d"))
-	draw_rect(Rect2(p+Vector2(14,-h+5),Vector2(7,8)),Color("#f4d28d"))
-	if i!=0:
-		draw_rect(Rect2(p+Vector2(15,-h-39),Vector2(9,24)),Color("#7d7166"))
-		draw_rect(Rect2(p+Vector2(13,-h-41),Vector2(13,4)),Color("#b3a08d"))
-	if i==0:
-		draw_line(p+Vector2(0,-h-36),p+Vector2(0,-h-69),GOLD,3,true)
-		poly([p+Vector2(0,-h-68),p+Vector2(27,-h-61),p+Vector2(0,-h-51)],GOLD)
-	box(Rect2(p+Vector2(-58,17),Vector2(116,28)),Color("#193c36"),Color("#78936c"),6)
-	centered(str(Campaign.BUILDINGS[i].name)+" "+str(state.building_levels[i]),Rect2(p+Vector2(-58,17),Vector2(116,28)),13)
+	var scale_f:float=1.65+0.07*float(state.building_levels[i]-1)
+	shadow(p,44 if i==0 else 34)
+	art(OBJECT_ART,i,p,scale_f)
+	var r=Rect2(p+Vector2(-58,15),Vector2(116,28))
+	box(r,Color("#263636"),Color("#b09a6b"),4)
+	centered(str(Campaign.BUILDINGS[i].name)+" "+str(state.building_levels[i]),r,13)
 
-func unit(p:Vector2,i:int,bob:float=0.0,enemy:bool=false,multiplier:float=1.0):
-	var c=Color(Campaign.ENEMIES[i].color if enemy else Campaign.HEROES[i].color)
-	var scale_f:float=(1.65 if enemy and i%4==3 else 1.16 if enemy else 1.0)*multiplier
-	var q=p+Vector2(0,bob)
-	draw_set_transform(p,0,Vector2(scale_f,0.40*scale_f))
-	draw_circle(Vector2.ZERO,19,Color(0.06,0.12,0.10,0.5))
-	draw_set_transform(q,0,Vector2.ONE*scale_f)
-	# boots, cloak, torso, face and silhouette
-	draw_line(Vector2(-7,-8),Vector2(-8,1),Color("#233b3e"),7,true)
-	draw_line(Vector2(7,-8),Vector2(8,1),Color("#233b3e"),7,true)
-	poly([Vector2(-16,-28),Vector2(15,-28),Vector2(20,-3),Vector2(0,-7),Vector2(-18,-1)],c.darkened(0.4))
-	draw_circle(Vector2(0,-21),15,Color("#1a3134"))
-	draw_circle(Vector2(0,-22),13,c)
-	draw_arc(Vector2(0,-22),11,PI,TAU,14,c.lightened(.22),3,true)
-	draw_line(Vector2(-11,-16),Vector2(11,-16),Color("#47382d"),3,true)
-	draw_rect(Rect2(-3,-19,6,6),Color("#e3be7b"))
-	draw_arc(Vector2(0,-22),13,0,PI,12,INK,2,true)
-	draw_circle(Vector2(0,-43),13,Color("#283b3c"))
-	draw_circle(Vector2(0,-43),10,Color("#e7ba8a") if not enemy else c)
-	draw_arc(Vector2(0,-45),11,PI,TAU,16,c.darkened(0.4),5,true)
-	draw_circle(Vector2(-4,-43),1.6,INK)
-	draw_circle(Vector2(4,-43),1.6,INK)
-	if enemy:
-		poly([Vector2(-10,-48),Vector2(-17,-66),Vector2(-2,-55)],c.lightened(0.3))
-		poly([Vector2(10,-48),Vector2(17,-66),Vector2(2,-55)],c.lightened(0.3))
-	elif i==0 or i==5:
-		shape(Vector2(-19,-20),Vector2(11,14),Color("#dfc17a"))
-		shape(Vector2(-19,-20),Vector2(6,9),c)
-		draw_line(Vector2(17,-31),Vector2(17,-7),Color("#ecdfbc"),4,true)
-	elif i==4:
-		draw_line(Vector2(18,-45),Vector2(18,-5),Color("#a97c4f"),5,true)
-		poly([Vector2(18,-45),Vector2(32,-48),Vector2(34,-37),Vector2(21,-33)],Color("#dce0d6"))
-	elif i==7:
-		poly([Vector2(13,-22),Vector2(23,-42),Vector2(28,-29)],Color("#dce1dc"))
-		poly([Vector2(-13,-22),Vector2(-24,-40),Vector2(-29,-26)],Color("#dce1dc"))
-	elif i==8:
-		draw_circle(Vector2(19,-26),10,Color("#e9b65b"))
-		draw_rect(Rect2(15,-39,8,7),Color("#dce1b2"))
-	elif i==9:
-		draw_circle(Vector2(18,-20),12,Color("#ac7545"))
-		draw_line(Vector2(23,-21),Vector2(30,-39),Color("#ddbb79"),5,true)
-	elif i==1:
-		draw_arc(Vector2(19,-22),14,-PI/2,PI/2,14,Color("#f1cf85"),4,true)
-		draw_line(Vector2(19,-36),Vector2(19,-8),PAPER,1,true)
-	else:
-		draw_line(Vector2(17,-47),Vector2(17,0),Color("#754c36"),4,true)
-		draw_circle(Vector2(17,-48),6,c.lightened(0.25))
-	draw_set_transform(Vector2.ZERO)
+func unit(p:Vector2,i:int,bob:float=0.0,enemy:bool=false,multiplier:float=1.0,flip:float=1.0):
+	var scale_f:float=1.55*multiplier
+	var pos:Vector2=p+Vector2(0,roundf(bob))
+	shadow(p,22*multiplier if not enemy else 28*multiplier)
+	art(ENEMY_ART if enemy else HERO_ART,i,pos,scale_f,flip)
+
+func npc_art(p:Vector2,r:int):
+	shadow(p,18)
+	art(HERO_ART,10 if r==0 else 11 if r==1 else 2,p,1.6,1.0,Color.WHITE if r!=2 else Color("#c9b9ee"))
+
+func effect(p:Vector2,enemy_id:int):
+	# A brief pixelated impact star, slash and orange/blue magical motes.
+	var f:float=clampf(flash/0.22,0,1)
+	var c:Color=Color("#bfe9ff") if state.region==1 else Color("#ffd487")
+	var q:Vector2=p+Vector2(0,-ENEMY_HEIGHTS[enemy_id]*0.75)
+	for j in range(8):
+		var angle:float=j*TAU/8.0
+		var distance:float=9+(1-f)*37
+		var point:Vector2=(q+Vector2(cos(angle),sin(angle))*distance).round()
+		draw_rect(Rect2(point-Vector2(2,2),Vector2(4,4)),Color(c,f))
+		draw_rect(Rect2(point+Vector2(2,-4),Vector2(2,2)),Color(c,f*.85))
+	for j in range(7):
+		var point:Vector2=(q+Vector2(j*6-18,roundf(-j*2+10))).round()
+		draw_rect(Rect2(point,Vector2(7,4)),Color(Color("#fff2c4"),f))
 
 func _draw():
 	buttons=[]
 	draw_rect(Rect2(0,0,1280,800),[Color("#234448"),Color("#405b70"),Color("#4f3a43")][state.region])
-	for d in range(49):
-		for x in range(N):
-			var y=d-x
-			if y>=0 and y<N: grass_cell(x,y)
+	var left:int=floori(camera.x)-13
+	var top:int=floori(camera.y)-13
+	for d in range(53):
+		for x in range(left,left+27):
+			var y:int=top+d-(x-left)
+			if y>=top and y<top+27:grass_cell(x,y)
 	var objects:Array=[]
 	for x in range(2,24):
 		for y in range(2,24):
 			var key:int=posmod(x*53+y*67+x*y*19,31)
-			if key==0 and (x>6 or y>6) and x!=9 and y!=4 and y!=17:
+			if key in [0,7,17] and (x>7 or y>8) and x!=9 and y!=4 and y!=17:
 				objects.append({"p":Vector2(x,y),"kind":"tree","i":key})
 			elif key==8 and x>=18:
 				objects.append({"p":Vector2(x,y),"kind":"rock","i":key})
@@ -332,35 +281,45 @@ func _draw():
 			"rock": rock(p)
 			"house": house(p,i)
 			"camp":
-				shape(p,Vector2(45,24),Color("#433e37"))
-				poly([p+Vector2(-36,4),p+Vector2(0,-55),p+Vector2(29,3),p+Vector2(0,-8)],Color("#d5a96e"))
-				poly([p+Vector2(0,-55),p+Vector2(29,3),p+Vector2(43,-17),p+Vector2(16,-66)],Color("#9a694e"))
-				poly([p+Vector2(-12,0),p+Vector2(0,-22),p+Vector2(11,0)],INK)
+				shadow(p,38)
+				art(OBJECT_ART,5,p,1.65)
 			"npc":
-				unit(p,9,0.0,false,1.08)
-				var mark=Rect2(p+Vector2(-80,-105),Vector2(160,28))
+				npc_art(p,state.region)
+				var mark=Rect2(p+Vector2(-80,-119),Vector2(160,28))
 				box(mark,Color("#6a5434"),GOLD,6)
 				centered(Campaign.REGIONS[state.region].npc,mark,13,GOLD)
-				draw_circle(p+Vector2(0,-67+sin(clock*3)*3),10,GOLD)
-				centered("!" if state.sidequests[state.region]<2 else "✓",Rect2(p+Vector2(-10,-77+sin(clock*3)*3),Vector2(20,20)),16,INK)
+				draw_circle(p+Vector2(0,-83+roundf(sin(clock*3)*3)),10,GOLD)
+				centered("!" if state.sidequests[state.region]<2 else "✓",Rect2(p+Vector2(-10,-93+roundf(sin(clock*3)*3)),Vector2(20,20)),16,INK)
 				if state.battle<0:buttons.append({"id":"npc","rect":Rect2(p+Vector2(-55,-108),Vector2(110,112))})
 			"resource":
 				var r:Dictionary=Campaign.RESOURCES[i]
 				if r.type=="wood": tree(p)
 				elif r.type=="stone": rock(p)
 				else:
-					box(Rect2(p+Vector2(-18,-20),Vector2(36,24)),Color("#80533a"),GOLD,4)
-					draw_rect(Rect2(p+Vector2(-4,-17),Vector2(8,18)),GOLD)
+					shadow(p,18)
+					art(OBJECT_ART,11,p,1.6)
 				draw_circle(p+Vector2(0,-87+sin(clock*3)*3),10,GOLD)
 				centered("+",Rect2(p+Vector2(-10,-97+sin(clock*3)*3),Vector2(20,20)),16,INK)
 			"hero":
-				unit(p,i,sin(clock*8+i)*1.7)
-				hpbar(p+Vector2(-19,-63),38,float(state.hp[i])/state.max_hp(i))
+				var walk_bob:float=roundf(absf(sin(clock*10+i))*3) if is_walking else 0
+				var facing:float=hero_facing
+				if state.battle>=0:
+					facing=signf(iso(Campaign.point(Campaign.ENEMIES[state.battle].pos)).x-p.x)
+					if facing==0:facing=1
+					if flash>0:p.x+=roundf(facing*flash*18)
+				unit(p,i,-walk_bob,false,1.0,facing)
+				hpbar(p+Vector2(-19,-84),38,float(state.hp[i])/state.max_hp(i))
+				if is_walking:
+					for dust in range(2):
+						draw_rect(Rect2(p+Vector2(roundf(sin(clock*9+dust)*7),4+dust*2),Vector2(2,2)),Color(.85,.76,.61,.35))
 			"enemy":
-				unit(p,i,sin(clock*4+i)*2,true)
+				var face:float=signf(iso(state.position).x-p.x)
+				if face==0:face=1
+				unit(p,i,-roundf(absf(sin(clock*3+i))*2),true,1.0,face)
 				var e:Dictionary=Campaign.ENEMIES[i]
-				hpbar(p+Vector2(-30,-98),60,float(state.enemy_hp)/e.hp if state.battle==i else 1,Color("#e57c73"))
-				var r=Rect2(p+Vector2(-88,-126),Vector2(176,23))
+				var h:float=float(ENEMY_HEIGHTS[i])*1.55
+				hpbar(p+Vector2(-30,-h-8),60,float(state.enemy_hp)/e.hp if state.battle==i else 1,Color("#e57c73"))
+				var r=Rect2(p+Vector2(-88,-h-36),Vector2(176,23))
 				box(r,Color("#402e35"),Color("#b98073"),5)
 				centered(e.name,r,13)
 	draw_hud()
@@ -400,7 +359,7 @@ func draw_hud():
 		var i:int=state.party[j]
 		var x:float=35+j*119
 		box(Rect2(x,663,109,102),Color("#284b48"),Color(Campaign.HEROES[i].color),10)
-		unit(Vector2(x+20,731),i,0,false,0.72)
+		unit(Vector2(x+20,731),i,0,false,0.62)
 		txt(Campaign.HEROES[i].name,Vector2(x+42,694),15)
 		txt(str(state.attack(i))+" ATK",Vector2(x+42,715),13,GOLD)
 		if j==0:txt("FRONT",Vector2(x+42,735),10,Color("#d7b57a"))
@@ -417,7 +376,7 @@ func draw_hud():
 		centered(Campaign.ENEMIES[state.battle].name,Rect2(430,552,420,32),22,GOLD)
 		centered(state.result,Rect2(430,587,420,32),16)
 		if flash>0:
-			draw_circle(iso(Campaign.point(Campaign.ENEMIES[state.battle].pos))+Vector2(0,-35),28*(1-flash/0.3),Color(1,0.7,0.35,flash*2))
+			effect(iso(Campaign.point(Campaign.ENEMIES[state.battle].pos)),state.battle)
 
 func draw_modal():
 	buttons=[]
@@ -531,7 +490,7 @@ func draw_modal():
 			txt(story[state.quest],Vector2(232,266),19)
 			txt("Ukończono: "+str(state.quest)+"/5 etapów",Vector2(232,297),17)
 			box(Rect2(213,342,850,239),Color("#294d4a"),Color("#b5a66f"),10)
-			unit(Vector2(272,467),9,0,false,1.3)
+			npc_art(Vector2(272,467),state.region)
 			txt(r.npc+" • "+r.task,Vector2(340,383),23,GOLD)
 			txt(r.desc,Vector2(340,417),18)
 			txt("Nagroda: "+str(r.reward)+" złota + 1 punkt talentu",Vector2(340,449),17,Color("#b5caba"))
@@ -546,7 +505,7 @@ func draw_modal():
 		"help":
 			txt("Jak grać",Vector2(234,167),32,GOLD)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Mapa świata odblokowuje krainy. Kronika zawiera zadania NPC.","Wersja 0.2.0-alpha • kampania offline"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Mapa świata odblokowuje krainy. Kronika zawiera zadania NPC.","Wersja 0.3.0-alpha • Pixel art"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking)
 			if not update_url.is_empty(): button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)

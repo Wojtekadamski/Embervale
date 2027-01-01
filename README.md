@@ -2,6 +2,14 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki wektorowe i fabuła — bez cudzych assetów.
 
+## 0.3.0-alpha — Pixel art
+
+- Nowa spójna oprawa: 12 spriteów bohaterów/NPC, 12 przeciwników, 12 obiektów środowiska, 48 wariantów terenu w trzech biomach.
+- Rzeczywiste piksele, filtrowanie nearest-neighbour, cienie, odbicie kierunku ruchu, animowane podskoki kroków i efekty trafień; przeprojektowane ramki UI i ikona aplikacji.
+- Zachowane mechaniki, zapisy i cała kampania z 0.2.0.
+
+[Opis atlasów i procesu przygotowania](assets/pixel/README.md).
+
 ## 0.2.0-alpha — Ostatnia iskra
 
 - Trzy różne, izometryczne krainy 25 × 25: Dolina Żaru, Srebrne Przełęcze i Popielne Ruiny. Podążająca kamera, minimapa, mapa podróży; każdą kolejną krainę odblokowuje boss.
@@ -32,6 +40,7 @@ Dotknij ziemi, aby ruszyć drużynę. Podejdź do złotych znaczników, aby zbie
 godot --headless --editor --import --quit
 godot --headless --script tests/campaign_test.gd
 godot --headless --script tests/progression_test.gd
+godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
 ```
 
@@ -40,9 +49,10 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 ## Roadmapa
 1. [x] Prototyp: eksploracja, walka, osada, zapis.
 2. [x] Druga faza: regiony, bohaterowie, formacja, talenty, badania, NPC i kampania.
-3. [ ] Rozbudowane animacje i grafika postaci, lochy z osobnymi mapami, łupy o rzadkościach, przedmioty z cechami, zadania losowe.
-4. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
-5. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
+3. [x] Pixelartowa oprawa postaci, przeciwników i środowiska, podstawowe efekty i animacja ruchu.
+4. [ ] Rozbudowane animacje klatkowe, lochy z osobnymi mapami, łupy o rzadkościach, przedmioty z cechami, zadania losowe.
+5. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
+6. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia
 Godot 4.8 • GDScript • GL Compatibility • konfiguracja landscape • zapis JSON z walidacją i atomowym zastąpieniem. Kod nie wymaga dodatkowego pluginu ani klucza API.
