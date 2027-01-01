@@ -1,5 +1,6 @@
 extends Node2D
 const Campaign=preload("res://scripts/campaign.gd")
+const Backup=preload("res://scripts/save_backup.gd")
 const Story=preload("res://scripts/story_data.gd")
 const MARSH:Texture2D=preload("res://assets/story/marsh.png")
 const MARSH_TERRAIN:Texture2D=preload("res://assets/story/terrain.png")
@@ -46,6 +47,9 @@ var first_open:bool=true
 var update_checker:Node
 var update_status:String=""
 var update_url:String=""
+var backup_status:String=""
+var backup_candidate
+var backup_dialog:FileDialog
 var roster_page:int=0
 var selected_hero:int=0
 var approaching_npc:bool=false
@@ -91,6 +95,26 @@ func _ready():
 	if first_open: modal="intro"
 	print("EMBER_BOOT_READY")
 	queue_redraw()
+
+func choose_backup_file(writing:bool):
+	if state.battle>=0:return
+	if backup_dialog!=null and is_instance_valid(backup_dialog):backup_dialog.queue_free()
+	backup_dialog=FileDialog.new()
+	backup_dialog.use_native_dialog=true
+	backup_dialog.access=FileDialog.ACCESS_FILESYSTEM
+	backup_dialog.file_mode=FileDialog.FILE_MODE_SAVE_FILE if writing else FileDialog.FILE_MODE_OPEN_FILE
+	backup_dialog.filters=PackedStringArray(["*.json;Zapis Embervale;application/json"])
+	backup_dialog.title="Zapisz kopię gry" if writing else "Otwórz kopię gry"
+	if writing:backup_dialog.current_file="Embervale-save.json"
+	backup_dialog.file_selected.connect(func(path:String):
+		if writing:
+			backup_status="Kopia zapisana." if Backup.export_save(path,state) else "Nie udało się zapisać kopii."
+		else:
+			backup_candidate=Backup.import_save(path)
+			backup_status="Przywrócenie zastąpi bieżący postęp. Potwierdź." if backup_candidate!=null else "Nieprawidłowy plik zapisu."
+	)
+	add_child(backup_dialog)
+	backup_dialog.popup_centered_ratio(.8)
 
 func save_game():
 	if state.battle>=0: return
@@ -1296,14 +1320,33 @@ func draw_modal():
 			txt(" · ".join(detail),Vector2(518,441),16,PAPER)
 			button("claim:"+str(selected_discovery),Rect2(518,493,524,65),"Już zbadano" if state.discovered.has(selected_discovery) else "Zbadaj miejsce",not state.discovered.has(selected_discovery),true)
 			txt("Odkrycia są jednorazowe i zapisują się w kronice.",Vector2(518,602),16,Color("#c2b49d"))
+		"backup":
+			heading("Kopia zapisu gry",Vector2(234,167),27,GOLD)
+			txt("Wyeksportuj zapis do wybranego pliku JSON poza pamięcią aplikacji.",Vector2(234,235),19)
+			txt("Przywracanie pliku wymaga potwierdzenia. Przed zmianą zachowaj kopię.",Vector2(234,275),18)
+			button("backup_export",Rect2(234,326,390,69),"Eksportuj zapis",state.battle<0,true)
+			button("backup_import",Rect2(642,326,390,69),"Wybierz zapis do importu",state.battle<0)
+			txt(backup_status,Vector2(234,454),18,GOLD)
+			if backup_candidate!=null:button("backup_confirm",Rect2(234,490,798,65),"Potwierdź zastąpienie bieżącego zapisu",state.battle<0,true)
+			button("help",Rect2(234,588,285,62),"Wróć do pomocy")
 		"help":
 			heading("Jak grać",Vector2(234,167),29,GOLD)
+			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 0.9.0-alpha • Cztery akty kampanii"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.0.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
-			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking)
-			if not update_url.is_empty(): button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)
-			txt(update_status,Vector2(234,674),16,GOLD)
+			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
+			if update_checker.downloading:
+				button("cancel_update",Rect2(838,585,225,62),"Anuluj "+str(roundi(update_checker.progress()*100))+"%",true,true)
+			elif update_checker.ready_to_install:
+				button("install_update",Rect2(838,585,225,62),"Zainstaluj",true,true)
+			elif update_checker.can_download():
+				button("download_update",Rect2(838,585,225,62),"Pobierz APK",true,true)
+			elif not update_url.is_empty():
+				button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)
+			txt(update_status,Vector2(234,674),15,GOLD)
+			if not update_url.is_empty() and not update_checker.downloading:
+				button("open_update",Rect2(842,110,132,44),"GitHub")
 
 func _input(event):
 	var p:Vector2
@@ -1339,12 +1382,41 @@ func action(id:String):
 			first_open=false
 			save_game()
 		"help": modal="help"
+		"backup":
+			backup_status=""
+			backup_candidate=null
+			modal="backup"
+		"backup_export":choose_backup_file(true)
+		"backup_import":
+			backup_candidate=null
+			choose_backup_file(false)
+		"backup_confirm":
+			if backup_candidate!=null and state.battle<0:
+				state=backup_candidate
+				backup_candidate=null
+				approaching_npc=false
+				approaching_gate=-1
+				approaching_villager=-1
+				approaching_discovery=-1
+				dungeon_nav=null
+				dungeon_path.clear()
+				if state.dungeon>=0:setup_dungeon()
+				target=state.position
+				camera=state.position
+				first_open=false
+				save_game()
+				backup_status="Zapis przywrócony."
 		"updates":
 			update_status="Sprawdzanie…"
 			update_url=""
 			update_checker.check()
 		"open_update":
 			if not update_url.is_empty(): OS.shell_open(update_url)
+		"download_update":update_checker.download()
+		"cancel_update":update_checker.cancel()
+		"install_update":
+			save_game()
+			update_checker.install()
 		"auto_skills": state.auto_skills=not state.auto_skills
 		"village_list":modal="village_list"
 		"vendor_sell":

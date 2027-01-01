@@ -2,6 +2,14 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.0.0-alpha — Podpisane aktualizacje (wersja rozwojowa)
+
+- Wydania Androida otrzymują stały, odrębny certyfikat podpisu Embervale. Workflow publikuje APK i plik SHA-256 dopiero po testach, weryfikacji podpisu, pakietu i numeru kompilacji oraz uruchomieniu podpisanego APK na emulatorze.
+- Pomoc → Sprawdź aktualizacje. W podpisanej instalacji na Androidzie 9+ można pobrać nowsze APK bezpośrednio, zobaczyć postęp, anulować i po weryfikacji przekazać je systemowemu instalatorowi. Sprawdzane są adres dokładnego pliku GitHub Release, rozmiar, SHA-256, nazwa pakietu, nowszy build, zgodność podpisu z zainstalowaną grą i publicznym odciskiem wydania. Instalację potwierdza użytkownik; jeśli Android wymaga zezwolenia, wróć z ustawień i wybierz Zainstaluj ponownie.
+- Pomoc → Kopia zapisu. Eksport JSON do wybranego pliku i odczyt przez systemowy dialog; zapis jest weryfikowany przed przywróceniem i zastąpienie bieżącego postępu wymaga potwierdzenia. Dialog Androida wymaga obsługiwanej wersji systemu. Testy modelu pokrywają eksport i import, odrzucanie niepoprawnego zapisu, rozmiaru oraz błędnych danych aktualizacji.
+- **Pierwsza podpisana instalacja:** starsze debugowe APK mogą mieć inny certyfikat. Android wtedy odmówi aktualizacji; nie odinstalowuj gry z ważnym zapisem bez uzyskania kopii. Wcześniejsze wersje debug nie wszystkie miały eksport zapisu. Kolejne wydania podpisane tym samym certyfikatem zachowują dane.
+- [Procedura wydania i bezpieczeństwo](docs/RELEASE.md).
+
 ## 0.9.0-alpha — Zatopiona korona
 
 Kampania oryginalnego świata rozpisana na cztery akty: **Ostatnia iskra**, **Korona z lodu**, **Zdradzone przymierze** i **Zatopiona korona**. W kronice wybierz Fabułę lub podejdź do regionalnego NPC. Każdy dialog oferuje dwie trwałe decyzje, które zmieniają cel i nagrodę. Pierwsze dwa dodatkowe wątki nie blokują wcześniejszych zapisów ani podróży; ukończenie Aktu III u Nyry otwiera nową krainę i wpływa na pancerz lub siłę jej finałowego bossa. W Akcie IV zdecyduj, co stanie się z koroną.
@@ -102,6 +110,7 @@ godot --headless --script tests/loot_dungeon_test.gd
 godot --headless --script tests/combat_test.gd
 godot --headless --script tests/economy_test.gd
 godot --headless --script tests/story_test.gd
+godot --headless --script tests/update_backup_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
 ```
@@ -116,7 +125,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 5. [x] Aktywne umiejętności, statusy, synergie i efekty walki (0.7.0).
 6. [x] Rozbudowa osady, gospodarka, handel i produkcja (0.8.0).
 7. [x] Cztery akty, rozgałęziona fabuła, nowy region i dwa zakończenia (0.9.0).
-8. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
+8. [x] Workflow stałego podpisu APK i mechanizm pobierania oraz sprawdzania aktualizacji (1.0.0-alpha).
 9. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia

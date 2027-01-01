@@ -4,6 +4,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish tested signed APK
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +46,8 @@ jobs:
           grep -q 'EMBER_ECONOMY: .*0 failed' /tmp/economy.log
           godot --headless --script tests/story_test.gd | tee /tmp/story.log
           grep -q 'EMBER_STORY: .*0 failed' /tmp/story.log
+          godot --headless --script tests/update_backup_test.gd | tee /tmp/update.log
+          grep -q 'EMBER_UPDATE_BACKUP: .*0 failed' /tmp/update.log
           godot --headless --script tests/pixel_art_test.gd | tee /tmp/pixel.log
           grep -q 'EMBER_PIXEL_ART: .*0 failed' /tmp/pixel.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd | tee /tmp/ui.log
@@ -122,3 +130,107 @@ jobs:
           name: Embervale-Android-smoke
           path: screenshots/
           if-no-files-found: ignore
+  release:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')))
+    needs: [test, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0 platforms;android-36'
+      - name: Install verified Godot and templates
+        run: |
+          curl -fL --retry 3 -o godot.zip https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  godot.zip" | sha256sum -c -
+          unzip -q godot.zip
+          chmod +x Godot_v4.8-stable_linux.x86_64
+          mv Godot_v4.8-stable_linux.x86_64 "$RUNNER_TEMP/godot"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o templates.tpz https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          echo "b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  templates.tpz" | sha256sum -c -
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.8.stable"
+          unzip -j templates.tpz 'templates/android_debug.apk' 'templates/android_release.apk' 'templates/version.txt' -d "$HOME/.local/share/godot/export_templates/4.8.stable"
+      - name: Export signed APK without logging secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.EMBERVALE_RELEASE_KEYSTORE }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.EMBERVALE_RELEASE_PASSWORD }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: embervale-release
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEYSTORE_B64" && test -n "$GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/embervale-release.p12"
+          trap 'rm -f "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH" "$RUNNER_TEMP/export.log"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"
+          unset KEYSTORE_B64
+          mkdir -p "$HOME/.config/godot" build
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          SETTINGS
+          godot --headless --editor --import --quit
+          if ! godot --headless --export-release Android build/Embervale.apk > "$RUNNER_TEMP/export.log" 2>&1; then
+            echo "Release export failed; secrets never printed."
+            exit 1
+          fi
+          test -s build/Embervale.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/Embervale.apk > build/cert.txt
+          expected=$(tr -d '[:space:]' < docs/release-cert-sha256.txt)
+          test "${#expected}" = 64
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' build/cert.txt)
+          test "$actual" = "$expected"
+          test "$(grep -c '^Signer #[0-9]\+ certificate SHA-256 digest:' build/cert.txt)" = 1
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging build/Embervale.apk > build/badging.txt
+          grep -q "package: name='pl.wojtekadamski.embervale'" build/badging.txt
+          build_code=$(sed -n 's/^version\/code=//p' export_presets.cfg)
+          version=$(sed -n 's/^version\/name="\(.*\)"/\1/p' export_presets.cfg)
+          grep -q "versionCode='$build_code' versionName='$version'" build/badging.txt
+          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" build/badging.txt
+          printf 'RELEASE_TAG=v%s-build%s\n' "$version" "$build_code" >> "$GITHUB_ENV"
+          (cd build && sha256sum Embervale.apk > Embervale.apk.sha256)
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch signed release on Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: APK=build/Embervale.apk bash scripts/smoke-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Embervale-signed-APK
+          path: |
+            build/Embervale.apk
+            build/Embervale.apk.sha256
+            build/cert.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Embervale-release-smoke
+          path: screenshots/
+          if-no-files-found: ignore
+      - name: Publish tested signed prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite published assets."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, four acts, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256

@@ -32,6 +32,13 @@ func run():
 	if game.modal!="":
 		fail("touch did not close intro")
 		return
+	await tap(1178,48)
+	await tap(735,130)
+	if game.modal!="backup":
+		fail("backup screen")
+		return
+	await snap("backup")
+	await tap(1032,130)
 	await tap(834,708)
 	if game.modal!="party":
 		fail("party button did not open")

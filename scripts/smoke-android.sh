@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-APK=build/Embervale-debug.apk
+APK=${APK:-build/Embervale-debug.apk}
 PKG=pl.wojtekadamski.embervale
 mkdir -p screenshots
 adb shell input keyevent KEYCODE_WAKEUP
@@ -38,6 +38,7 @@ for attempt in $(seq 1 5); do
   if grep -q EMBER_INTRO_DISMISSED screenshots/logcat.txt; then break; fi
 done
 grep -q EMBER_INTRO_DISMISSED screenshots/logcat.txt
+grep -q EMBER_UPDATER_ANDROID_PASS screenshots/logcat.txt
 adb shell pidof "$PKG"
 adb exec-out screencap -p > screenshots/world-android.png
 # Check Godot script failures in the runtime log; test the actual packaged app, not only its editor project.
