@@ -2,6 +2,23 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.9.0-alpha — Ekwipunek, właściwości i zestawy
+
+- Łupy z realnych walk, skrzyń i ukończonego rzemiosła mają losową dodatkową właściwość: ATK +2–5, HP +8–20, OBR +1–4, SPD +3–6, krytyk +2–5 pkt proc. albo regeneracja +1–4 HP/rundę. Stopień I–IV ogranicza rzadkość (pospolity I, rzadki I–II, epicki I–III, legendarny I–IV). Ten sam model przedmiotu może mieć różne właściwości; identyczne warianty grupują się w stos. Sklep sprzedaje egzemplarze standardowe, stare przedmioty zachowują bazowe statystyki. AUTO nie zużywa losowań podczas podglądania hipotetycznej walki.
+- Ekwipunek pokazuje dokładne wolne / posiadane egzemplarze, właściwość, przewidywane Δ ATK/HP/OBR, paginację; dotknij nazwy, by porównać również SPD, szansę krytyka, efekty, obecnie założony przedmiot i przewidywane premie zestawu. Załóż i sprzedaj wybrany wariant, niezależnie od innych kopii tego samego modelu. Nie da się sprzedać ani zużyć w warsztacie egzemplarza noszonego przez bohatera. Sprzedawca i rzemiosło z listy zbiorczej używają najniższego stopnia wolnej kopii (standardowy najpierw). Cena sprzedaży +3 zł za stopień właściwości. Zapis v15 migruje v1–14, zachowuje wszystkie egzemplarze jako standardowe, wraz z noszonym wyposażeniem i ranami.
+- **Zestawy:** premie naliczane osobno na każdym bohaterze, znikają przy zdjęciu odpowiedniej części. Ekran Zestawy pokazuje pięć kompletów i posiadane elementy.
+
+| Zestaw | Broń / pancerz / amulet | 2 części | 3 części (dodatkowo) |
+|---|---|---|---|
+| Łowca szlaku | Łuk łowcy / Płaszcz podróżnika / Ziołowy talizman | +4 SPD | +5 pkt proc. krytyka |
+| Strażnik Run | Żelazny miecz / Kolczuga Run / Bursztynowy amulet | +2 OBR | +6 odbicia |
+| Korona Zimy | Lodowa włócznia / Pancerz Króla Zimy / Księżycowy talizman | +18 HP | +6 osłabienia co 3 rundy |
+| Dziedzictwo Popiołu | Ostrze Władcy Popiołu / Płyty Popiołu / Krwawy kamień | +5 ATK | +5 wysysania HP |
+| Światło Słońca | Kostur Żaru / Żelazny kirys / Relikwia Słońca | +4 leczenia | −5 otrzymanych obrażeń |
+
+- Cztery legendarne relikty mają unikatowe efekty: Popielne Ostrze +12 obr. specjalnego ciosu przy HP poniżej połowy, Pancerz Króla Zimy pierwszy bezpośredni cios w rundzie redukuje o 6 i spowalnia napastnika o 8 na 2 rundy, Płyty Popiołu po pierwszym bezpośrednim trafieniu podpalają (5 na 2 rundy), Relikwia Słońca po użyciu umiejętności klasowej leczy najsłabszego żywego sojusznika o 8 HP. Wszystkie działają w modelu i symulacji AUTO, bez dodatkowych tur.
+- Testy obejmują rozkład właściwości i ograniczenie stopnia, dokładne ilości, ochronę założonego egzemplarza, sprzedaż, jednorazowe rzemiosło, wszystkie zestawy, rzeczywiste statystyki i efekty legendarne, migrację zapisów, porównanie/wybór dotykiem i paginację.
+
 ## 1.8.0-alpha — Drzewka klasowe i mistrzostwa
 
 - Każdy z 10 bohaterów ma własne dwie gałęzie po trzy węzły (60 unikatowych węzłów, 20 specjalizacji). Odblokowanie na poziomach drużyny 2 / 5 / 8 kosztuje 1 / 1 / 2 pkt z istniejącej puli rozwoju, wspólnej z atrybutami i talentami. Dwie pierwsze rangi obu gałęzi można łączyć; trzecią rangę można kupić tylko w jednej. Maksymalnie 5 aktywnych węzłów na bohatera. Wszystkie efekty są używane przez silnik, a nie tylko opisane w UI.
@@ -215,6 +232,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 13. [x] Inicjatywa SPD, osobne tury wszystkich jednostek i czteroosobowa drużyna zarządzana w osadzie (1.6.0).
 14. [x] Taktyczny szyk dwóch linii, osłona obrońców i spójna kolizja terenu (1.7.0).
 15. [x] 60 węzłów klasowych, 20 specjalizacji, synergie i bezpieczny reset (1.8.0).
+16. [x] Losowe właściwości egzemplarzy, pięć zestawów, legendarne efekty i porównanie (1.9.0).
 14. [ ] Kolejne krainy.
 15. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 

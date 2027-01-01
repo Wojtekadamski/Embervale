@@ -1,4 +1,5 @@
 extends Node2D
+const Kit=preload("res://scripts/gear_variants.gd")
 const Classes=preload("res://scripts/class_tree.gd")
 const Campaign=preload("res://scripts/campaign.gd")
 const Backup=preload("res://scripts/save_backup.gd")
@@ -89,6 +90,9 @@ var chunk_realm:int=-1
 
 var selected_discovery:int=-1
 var selected_slot:int=0
+var inventory_page:int=0
+var selected_item_id:int=-1
+var selected_item_roll:int=0
 var recipe_page:int=0
 var vendor_page:int=0
 var approaching_villager:int=-1
@@ -410,7 +414,7 @@ func move_dungeon(dt:float):
 			save_game()
 	for i in Dungeon.chest_ids(state.dungeon):
 		if state.open_chest(i):
-			tell("Skrzynia • Łup: "+Loot.ITEMS[state.last_loot].name)
+			tell("Skrzynia • Łup: "+Loot.ITEMS[state.last_loot].name+" ("+Kit.label(state.last_roll)+")" if state.last_loot>=0 else "Skrzynia • pełny stos łupu")
 			save_game()
 	for i in Dungeon.enemy_ids(state.dungeon):
 		if can_engage(dungeon_nav,Campaign.point(Dungeon.ENEMIES[i].pos),float(Dungeon.ENEMIES[i].radius)+.4) and state.begin_dungeon(i):
@@ -496,6 +500,9 @@ func radial_button(id:String,p:Vector2,label:String,icon_i:int,active:bool=true,
 
 func txt(s:String,p:Vector2,size:int=20,c:Color=PAPER):
 	draw_string(font,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,c)
+
+func signed_stat(n:int)->String:
+	return ("+" if n>0 else "")+str(n)
 
 func wrapped(s:String,p:Vector2,width:int,size:int=18,c:Color=PAPER,line_height:int=26):
 	var line:String=""
@@ -1679,25 +1686,27 @@ func draw_modal():
 		"inventory":
 			var hero:int=selected_hero
 			heading("Ekwipunek • "+Campaign.HEROES[hero].name,Vector2(214,157),26,GOLD)
+			button("gear_sets",Rect2(665,110,158,44),"Zestawy")
 			button("heroback",Rect2(835,110,143,44),"Bohater")
-			for slot in range(3):
+			for slot in 3:
 				var x:float=213+slot*289
-				var id:int=state.equipment[hero*3+slot]
+				var index:int=hero*3+slot
+				var id:int=state.equipment[index]
 				box(Rect2(x,198,276,106),Color("#352a36"),GOLD if selected_slot==slot else Color("#8d7a65"),16)
 				heading(Loot.SLOTS[slot],Vector2(x+13,224),18)
 				if id>=0:
 					art(ITEM_ART,id,Vector2(x+34,279),.82)
 					txt(Loot.ITEMS[id].name,Vector2(x+62,258),14,Color(Loot.COLORS[Loot.ITEMS[id].rarity]))
-					txt("Założone",Vector2(x+62,280),12)
+					txt(Kit.label(state.equipment_rolls[index]),Vector2(x+62,280),12)
 				else:txt("Pusty slot",Vector2(x+13,271),16,Color("#aaa3a6"))
 				buttons.append({"id":"slot:"+str(slot),"rect":Rect2(x,198,276,106)})
-			var items:Array=[]
-			for i in range(Loot.ITEMS.size()):
-				if Loot.ITEMS[i].slot==selected_slot and state.item_counts[i]>0:items.append(i)
-			if items.is_empty():
-				centered("Brak przedmiotów tego typu. Pokonuj wrogów i otwieraj skrzynie.",Rect2(213,342,854,90),19)
-			for j in range(items.size()):
-				var i:int=items[j]
+			var items:Array=state.variants_for_slot(selected_slot)
+			var pages:int=maxi(1,ceili(items.size()/6.0))
+			inventory_page=clampi(inventory_page,0,pages-1)
+			if items.is_empty():centered("Brak przedmiotów tego typu. Pokonuj wrogów i otwieraj skrzynie.",Rect2(213,342,854,90),19)
+			for j in mini(6,items.size()-inventory_page*6):
+				var entry:Dictionary=items[inventory_page*6+j]
+				var i:int=entry.id;var roll:int=entry.roll
 				var h:Dictionary=Loot.ITEMS[i]
 				var x:float=213+(j%2)*432
 				var y:float=317+floori(j/2.0)*98
@@ -1705,14 +1714,75 @@ func draw_modal():
 				box(Rect2(x,y,420,93),Color("#2b2630"),rarity,15)
 				art(ITEM_ART,i,Vector2(x+38,y+66),.95)
 				txt(h.name,Vector2(x+68,y+22),16,rarity)
-				txt(Loot.RARITIES[h.rarity]+" • "+str(state.available(i))+"/"+str(state.item_counts[i])+" wolne",Vector2(x+68,y+39),12,PAPER)
-				txt("+%d ATK  +%d HP  +%d OBR"%[h.atk,h.hp,h.def],Vector2(x+68,y+54),12)
-				txt(h.desc+(" • Specjalna: "+Tactics.WEAPON_SKILLS[i].name if Tactics.WEAPON_SKILLS.has(i) else ""),Vector2(x+13,y+82),12)
-				button("wear:"+str(i),Rect2(x+272,y+43,80,40),"Załóż",state.available(i)>0,true)
-				button("sell:"+str(i),Rect2(x+356,y+43,58,40),"Sprz.",state.available(i)>0)
+				txt(Kit.label(roll)+" • "+str(entry.free)+"/"+str(entry.count)+" wolne",Vector2(x+68,y+39),12,PAPER)
+				var delta:Dictionary=state.preview_variant(hero,selected_slot,i,roll)
+				txt("Δ %s ATK  %s HP  %s OBR"%[signed_stat(delta.atk),signed_stat(delta.hp),signed_stat(delta.def)],Vector2(x+68,y+57),12,GOLD)
+				txt(Kit.SETS[delta.set].name+" • "+str(delta.set_after)+"/3" if delta.set>=0 else "Stuknij nazwę: szczegóły",Vector2(x+68,y+76),12,PAPER)
+				buttons.append({"id":"item_detail:"+str(i)+":"+str(roll),"rect":Rect2(x,y,270,93)})
+				buttons.append({"id":"item_detail:"+str(i)+":"+str(roll),"rect":Rect2(x+270,y,150,42)})
+				button("wear_variant:"+str(i)+":"+str(roll),Rect2(x+272,y+43,80,40),"Załóż",entry.free>0,true)
+				button("sell_variant:"+str(i)+":"+str(roll),Rect2(x+356,y+43,58,40),"Sprz.",entry.free>0)
+			button("inventory_prev",Rect2(214,612,150,24),"Wstecz",inventory_page>0)
+			centered("Egzemplarze • "+str(inventory_page+1)+" / "+str(pages)+" • Δ względem założonego",Rect2(375,608,540,28),12)
+			button("inventory_next",Rect2(915,612,150,24),"Dalej",inventory_page+1<pages)
 			var c:int=20+int(state.gear[hero])*20
-			button("removeitem",Rect2(214,635,300,48),"Zdejmij wybrany slot",state.equipment[hero*3+selected_slot]>=0)
-			button("gear:"+str(hero),Rect2(526,635,539,48),"Wzmocnij bohatera +%d • %d złota + 5 kam."%[state.gear[hero],c],state.gold>=c and state.stone>=5 and state.gear[hero]<5,true)
+			button("removeitem",Rect2(214,641,300,42),"Zdejmij wybrany slot",state.equipment[hero*3+selected_slot]>=0)
+			button("gear:"+str(hero),Rect2(526,641,539,42),"Wzmocnij bohatera +%d • %d złota + 5 kam."%[state.gear[hero],c],state.gold>=c and state.stone>=5 and state.gear[hero]<5,true)
+		"item_detail":
+			var hero:int=selected_hero;var id:int=selected_item_id;var roll:int=selected_item_roll
+			if not Kit.valid(id,roll):return
+			var h:Dictionary=Loot.ITEMS[id]
+			var col:Color=Color(Loot.COLORS[h.rarity])
+			var delta:Dictionary=state.preview_variant(hero,int(h.slot),id,roll)
+			heading(h.name,Vector2(214,157),25,col)
+			button("inventory_back",Rect2(835,110,143,44),"Ekwipunek")
+			frame_arch(Rect2(214,208,240,361),Color("#29232e"),col)
+			art(ITEM_ART,id,Vector2(334,411),2.6)
+			centered(Loot.RARITIES[h.rarity],Rect2(222,430,224,36),20,col)
+			wrapped(Kit.label(roll),Vector2(234,497),206,16,GOLD,23)
+			centered(str(state.available(id,roll))+"/"+str(state.variant_count(id,roll))+" wolne",Rect2(221,532,225,27),15)
+			txt("Porównanie po założeniu (zestawy wliczone)",Vector2(478,208),19,GOLD)
+			var keys:Array=["atk","hp","def","speed","crit_chance"]
+			var names:Array=["ATK","HP","OBR","SPD","KRYT %"]
+			for j in keys.size():
+				var x:float=478+j*116
+				box(Rect2(x,224,107,64),Color("#322933"),Color("#807061"),10)
+				centered(names[j],Rect2(x,227,107,24),13)
+				centered(signed_stat(delta[keys[j]]),Rect2(x,251,107,30),20,Color("#a8e1ae") if delta[keys[j]]>0 else Color("#ec998c") if delta[keys[j]]<0 else PAPER)
+			var old:int=state.equipment[hero*3+int(h.slot)]
+			wrapped("Aktualnie: "+(Loot.ITEMS[old].name+" • "+Kit.label(state.equipment_rolls[hero*3+int(h.slot)]) if old>=0 else "pusty slot"),Vector2(478,310),580,14,PAPER,19)
+			wrapped(h.desc+ (" • "+Tactics.WEAPON_SKILLS[id].name+": "+Tactics.WEAPON_SKILLS[id].desc if Tactics.WEAPON_SKILLS.has(id) else ""),Vector2(478,351),580,15,PAPER,21)
+			if Kit.LEGENDARY.has(id):wrapped(Kit.LEGENDARY[id],Vector2(478,403),580,16,col,21)
+			if delta.set>=0:
+				var set_info:Dictionary=Kit.SETS[delta.set]
+				heading(set_info.name+" • "+str(delta.set_before)+" → "+str(delta.set_after)+"/3",Vector2(478,472),18,GOLD)
+				txt("2 części: "+set_info.desc2+"    •    3 części: "+set_info.desc3,Vector2(478,500),14)
+				var parts:Array=[]
+				for item in set_info.ids:parts.append(("✓ " if state.equipment.slice(hero*3,hero*3+3).has(item) else "○ ")+Loot.ITEMS[item].name)
+				wrapped(" · ".join(parts),Vector2(478,527),580,14,PAPER,20)
+			var changes:Array=[]
+			var effects={"first":"1. cios","crit":"co 3 rundy","burn":"żar","frost":"mróz","regen":"regeneracja","ward":"osłona","thorns":"odbicie","healing":"leczenie","leech":"wysysanie"}
+			for key in effects:
+				if delta[key]!=0:changes.append(effects[key]+" "+signed_stat(delta[key]))
+			if not changes.is_empty():wrapped("Zmiana efektów: "+" · ".join(changes),Vector2(478,580),580,14,GOLD,19)
+			button("wear_variant:"+str(id)+":"+str(roll),Rect2(214,635,422,48),"Załóż ten egzemplarz",state.available(id,roll)>0,true)
+			button("sell_variant:"+str(id)+":"+str(roll),Rect2(648,635,420,48),"Sprzedaj • "+str(Kit.value(id,roll))+" zł",state.available(id,roll)>0)
+		"gear_sets":
+			heading("Zestawy • "+Campaign.HEROES[selected_hero].name,Vector2(214,157),26,GOLD)
+			button("inventory_back",Rect2(835,110,143,44),"Ekwipunek")
+			for j in Kit.SETS.size():
+				var set_info:Dictionary=Kit.SETS[j];var count:int=Kit.set_count(state.equipment,selected_hero,j)
+				var x:float=214+j%2*432;var y:float=202+floori(j/2.0)*156
+				box(Rect2(x,y,418,146),Color("#332b33"),GOLD if count>=2 else Color("#75665d"),12)
+				heading(set_info.name+"  "+str(count)+"/3",Vector2(x+14,y+27),18,GOLD)
+				for k in 3:
+					var item:int=set_info.ids[k];var equipped:bool=state.equipment.slice(selected_hero*3,selected_hero*3+3).has(item)
+					art(ITEM_ART,item,Vector2(x+32+k*72,y+94),.65,1.0,Color.WHITE if equipped else Color("#777781"))
+					if equipped:centered("✓",Rect2(x+14+k*72,y+94,36,23),15,GOLD)
+				wrapped("2: "+set_info.desc2,Vector2(x+224,y+61),184,14,GOLD if count>=2 else PAPER,19)
+				wrapped("3: "+set_info.desc3,Vector2(x+224,y+100),184,14,GOLD if count>=3 else PAPER,19)
+			centered("Premie działają na konkretnym bohaterze, także w trybie AUTO.",Rect2(214,668,850,26),14)
+
 		"gate":
 			var d:Dictionary=Dungeon.MAPS[selected_gate]
 			heading(d.name,Vector2(214,157),27,GOLD)
@@ -1778,7 +1848,7 @@ func draw_modal():
 		"vendor_sell":
 			heading("Rowan • sprzedaż wyposażenia",Vector2(214,157),25,GOLD)
 			button("market",Rect2(842,110,132,44),"Kupno")
-			txt("Sprzedajesz tylko wolne egzemplarze • złoto "+str(state.gold),Vector2(214,192),17)
+			txt("Sprzedaje wolny egzemplarz o najniższym stopniu • złoto "+str(state.gold),Vector2(214,192),17)
 			for j in range(8):
 				var i:int=vendor_page*8+j
 				if i>=Loot.ITEMS.size():break
@@ -1789,7 +1859,7 @@ func draw_modal():
 				art(ITEM_ART,i,Vector2(x+34,y+65),.9)
 				txt(item.name,Vector2(x+68,y+26),16)
 				txt("Wolne: "+str(state.available(i)),Vector2(x+68,y+49),14)
-				button("sell:"+str(i),Rect2(x+269,y+44,140,38),str(item.value)+" zł",state.available(i)>0,true)
+				button("sell:"+str(i),Rect2(x+269,y+44,140,38),str(Kit.value(i,state.weakest_variant(i)))+" zł" if state.available(i)>0 else "Brak",state.available(i)>0,true)
 			button("vendorprev",Rect2(213,636,200,45),"Wstecz",vendor_page>0)
 			centered(str(vendor_page+1)+"/2",Rect2(426,636,433,45),17)
 			button("vendornext",Rect2(869,636,200,45),"Dalej",vendor_page<1)
@@ -1847,7 +1917,7 @@ func draw_modal():
 				if r.item>=0:art(ITEM_ART,int(r.item),Vector2(252,y+92),.88)
 				else:icon(1 if i==9 else 2,Vector2(252,y+57),1.15)
 				txt(r.name,Vector2(290,y+27),18,GOLD)
-				var ingredient:String=Loot.ITEMS[r.input].name+" • wolne "+str(state.available(r.input)) if r.input>=0 else "Partia 18 jednostek"
+				var ingredient:String=Loot.ITEMS[r.input].name+" • wolne "+str(state.available(r.input))+" (najniższy stopień)" if r.input>=0 else "Partia 18 jednostek"
 				txt(ingredient,Vector2(290,y+51),14)
 				txt("%d zł / %d dr / %d kam"%r.cost,Vector2(290,y+75),14)
 				var label:String="Zleć • "+str(state.order_time(i))+" s"
@@ -2155,6 +2225,7 @@ func draw_modal():
 			if state.last_loot>=0:
 				art(ITEM_ART,state.last_loot,Vector2(640,494),2.1)
 				centered(Loot.ITEMS[state.last_loot].name,Rect2(240,498,800,45),21,GOLD)
+				centered(Kit.label(state.last_roll),Rect2(240,543,800,26),16,GOLD)
 			button("close",Rect2(350,578,580,80),"Wróć do mapy",true,true)
 		"difficulty":
 			heading("Poziom trudności",Vector2(234,167),29,GOLD)
@@ -2172,7 +2243,7 @@ func draw_modal():
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.8.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.9.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -2325,7 +2396,12 @@ func action(id:String):
 			modal="formation"
 		"inventory":
 			selected_slot=0
+			inventory_page=0
 			modal="inventory"
+		"inventory_back":modal="inventory"
+		"inventory_prev":inventory_page=maxi(0,inventory_page-1)
+		"inventory_next":inventory_page+=1
+		"gear_sets":modal="gear_sets"
 		"heroback": modal="hero"
 		"removeitem":
 			if state.equip_item(selected_hero,selected_slot,-1):save_game()
@@ -2396,6 +2472,18 @@ func action(id:String):
 			save_game()
 		_:
 			var words=id.split(":")
+			if words.size()==3 and words[0] in ["item_detail","wear_variant","sell_variant"]:
+				var item:int=int(words[1]);var roll:int=int(words[2])
+				if not Kit.valid(item,roll):return
+				if words[0]=="item_detail" and state.variant_count(item,roll)>0:
+					selected_item_id=item;selected_item_roll=roll;modal="item_detail"
+				elif words[0]=="wear_variant":
+					if state.equip_variant(selected_hero,selected_slot,item,roll):save_game()
+				elif words[0]=="sell_variant":
+					if state.sell_variant(item,roll):
+						save_game()
+						if state.variant_count(item,roll)==0:modal="inventory"
+				return
 			if words.size()==3 and words[0]=="tree_learn":
 				var branch:int=int(words[1]);var node:int=int(words[2])
 				if branch in [0,1] and state.tree_rank(selected_hero,branch)==node and state.learn_tree(selected_hero,branch):save_game()
@@ -2469,6 +2557,7 @@ func action(id:String):
 				"recruit": ok=state.recruit(i)
 				"slot":
 					selected_slot=i
+					inventory_page=0
 					return
 				"wear":
 					ok=state.equip_item(selected_hero,selected_slot,i)

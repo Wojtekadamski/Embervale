@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 14
+const VERSION = 15
+const Kit=preload("res://scripts/gear_variants.gd")
 const Classes=preload("res://scripts/class_tree.gd")
 const PARTY_CAP=4
 const Frontier=preload("res://scripts/frontier_data.gd")
@@ -114,8 +115,12 @@ var defeated:Array=[]
 var gathered:Array=[]
 var discovered:Array=[]
 var item_counts:Array=[]
+var item_variants:Array=[]
 var equipment:Array=[]
+var equipment_rolls:Array=[]
+var legendary_rounds:Array=[]
 var last_loot:int=-1
+var last_roll:int=0
 var dungeon:int=-1
 var world_return:Vector2=Vector2(4,4)
 var dungeon_defeated:Array=[]
@@ -299,7 +304,8 @@ func enqueue_order(i:int)->bool:
 	if not can_order(i):return false
 	var r:Dictionary=Economy.ORDERS[i]
 	if not spend(r.cost):return false
-	if r.input>=0:item_counts[r.input]-=r.count
+	if r.input>=0:
+		for j in int(r.count):remove_free_variant(r.input,weakest_variant(r.input))
 	orders.append({"id":i,"duration":order_time(i),"remaining":float(order_time(i))})
 	return true
 
@@ -315,7 +321,7 @@ func advance_orders(dt:float):
 		# A full inventory cannot destroy or duplicate a crafted output.
 		if r.item>=0:
 			if item_counts[r.item]>=999:return
-			grant_item(r.item)
+			grant_item(r.item,true)
 			last_loot=-1
 		else:
 			if gold+r.output[0]>1000000 or wood+r.output[1]>1000000 or stone+r.output[2]>1000000:return
@@ -416,7 +422,7 @@ func defense(i:int)->int:
 	return int(HEROES[i].def)+item_stat(i,"def")+floori(attribute(i,1)/2.0)+tree_bonus(i,"defense")
 
 func critical_chance(i:int)->int:
-	return 3*attribute(i,5)+tree_bonus(i,"crit")
+	return 3*attribute(i,5)+tree_bonus(i,"crit")+item_stat(i,"crit_chance")
 
 var last_actor:int=-1
 var actions_in_round:int=0
@@ -440,7 +446,7 @@ func next_budget()->int:
 	return maxi(1,alive_heroes().size()-int(Tactics.DIFFICULTIES[difficulty].speed))
 
 func hero_speed(i:int)->int:
-	var speed:int=BASE_SPEED[i]+3*attribute(i,1)+tree_bonus(i,"speed")
+	var speed:int=BASE_SPEED[i]+3*attribute(i,1)+tree_bonus(i,"speed")+item_stat(i,"speed")
 	var w:int=equipment[i*3]
 	var a:int=equipment[i*3+1]
 	if w in [1,3]:speed+=5
@@ -637,8 +643,9 @@ func cast_weapon(i:int)->int:
 			apply_status("slow",2,20)
 			return roundi(attack(i)*.40)
 		5:
+			var wounded:bool=hp[i]<max_hp(i)/2.0
 			hp[i]=mini(max_hp(i),int(hp[i])+roundi(attack(i)*.55)+8)
-			return roundi(attack(i)*.95)
+			return roundi(attack(i)*.95)+(12 if wounded else 0)
 	return 0
 
 var frontier_defeated:Array=[]
@@ -822,9 +829,9 @@ func group_expire():
 
 func tactical_copy():
 	var c=get_script().new()
-	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","result"]:
+	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result"]:
 		c.set(key,get(key))
-	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","item_counts","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
 		c.set(key,get(key).duplicate(true))
 	c.simulation=true
 	return c
@@ -948,6 +955,7 @@ var last_damage:int=0
 var last_hit:int=0
 
 func reset_combat():
+	legendary_rounds.resize(HEROES.size());legendary_rounds.fill(-1)
 	initiative_order.clear()
 	initiative_index=0
 	last_action_hp=[]
@@ -1026,6 +1034,7 @@ func cast_skill(i:int,alive:Array)->int:
 		9:apply_status("rally",2,3+rank*2+tree_bonus(i,"rally")+(tree_bonus(i,"rear_rally") if not front_rank(i) else 0))
 	if tree_bonus(i,"shield_on_skill")>0:apply_status("shield",2,tree_bonus(i,"shield_on_skill"))
 	if tree_bonus(i,"renew_on_skill")>0:apply_status("renew",2,tree_bonus(i,"renew_on_skill"))
+	if equipment[i*3+2]==15:heal_weakest(alive,8)
 	return bonus
 
 
@@ -1040,6 +1049,9 @@ func _init():
 	vitality.fill(0)
 	item_counts.resize(Loot.ITEMS.size())
 	item_counts.fill(0)
+	item_variants=Kit.empty_counts()
+	equipment_rolls.resize(HEROES.size()*3);equipment_rolls.fill(0)
+	legendary_rounds.resize(HEROES.size());legendary_rounds.fill(-1)
 	equipment.resize(HEROES.size()*3)
 	equipment.fill(-1)
 	attributes.resize(HEROES.size()*6)
@@ -1053,43 +1065,110 @@ func attack(i:int)->int:
 	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")+attribute_attack(i)+tree_bonus(i,"attack")
 
 func item_stat(hero:int,key:String)->int:
-	var total:int=0
-	for slot in range(3):
-		var id:int=equipment[hero*3+slot]
-		if id>=0:total+=int(Loot.ITEMS[id][key])
-	return total
+	return Kit.stat(equipment,equipment_rolls,hero,key)
 
 func effect_power(hero:int,effect:String)->int:
-	var total:int=0
-	for slot in range(3):
-		var id:int=equipment[hero*3+slot]
-		if id>=0 and Loot.ITEMS[id].effect==effect:total+=int(Loot.ITEMS[id].power)
-	return total
+	return Kit.effect(equipment,equipment_rolls,hero,effect)
 
-func available(id:int)->int:
+func variant_count(id:int,roll:int)->int:
+	if not Kit.valid(id,roll):return 0
+	if roll>0:return int(item_variants[id][roll-1])
+	var count:int=int(item_counts[id])
+	for n in item_variants[id]:count-=int(n)
+	return count
+
+func available(id:int,roll:int=-1)->int:
 	if id<0 or id>=Loot.ITEMS.size():return 0
-	return int(item_counts[id])-equipment.count(id)
+	if roll<0:return int(item_counts[id])-equipment.count(id)
+	var count:int=variant_count(id,roll)
+	for index in equipment.size():
+		if equipment[index]==id and equipment_rolls[index]==roll:count-=1
+	return count
 
-func grant_item(id:int):
+func variants_for_slot(slot:int)->Array:
+	var items:Array=[]
+	for id in Loot.ITEMS.size():
+		if Loot.ITEMS[id].slot!=slot or item_counts[id]<=0:continue
+		for roll in Kit.VARIANTS:
+			if variant_count(id,roll)>0:items.append({"id":id,"roll":roll,"count":variant_count(id,roll),"free":available(id,roll)})
+	return items
+
+func weakest_variant(id:int)->int:
+	if available(id,0)>0:return 0
+	var best:int=-1
+	for roll in range(1,Kit.VARIANTS):
+		if available(id,roll)>0 and (best<0 or Kit.grade(roll)<Kit.grade(best)):best=roll
+	return best
+
+func best_variant(id:int)->int:
+	var best:int=-1
+	for roll in Kit.VARIANTS:
+		if available(id,roll)>0 and (best<0 or Kit.grade(roll)>Kit.grade(best)):best=roll
+	return best
+
+func grant_item(id:int,rolled:bool=false):
 	if id<0 or id>=Loot.ITEMS.size():return
-	item_counts[id]=mini(999,int(item_counts[id])+1)
-	last_loot=id
+	last_loot=-1;last_roll=0
+	if item_counts[id]>=999:return
+	var roll:int=0
+	if rolled:
+		# Tactical previews never consume the live RNG.
+		var entropy:int=id*97+int(item_counts[id])*17 if simulation else randi()
+		roll=Kit.roll(id,entropy)
+	item_counts[id]+=1
+	if roll>0:item_variants[id][roll-1]+=1
+	last_loot=id;last_roll=roll
+
+func equip_variant(hero:int,slot:int,id:int,roll:int)->bool:
+	if battle>=0 or hero<0 or hero>=HEROES.size() or not owned.has(hero) or slot<0 or slot>2 or id<-1 or id>=Loot.ITEMS.size():return false
+	var index:int=hero*3+slot
+	if id==-1:roll=0
+	elif not Kit.valid(id,roll) or int(Loot.ITEMS[id].slot)!=slot or available(id,roll)<1:return false
+	if equipment[index]==id and equipment_rolls[index]==roll:return false
+	var old_max:int=max_hp(hero)
+	var old_hp:int=hp[hero]
+	equipment[index]=id;equipment_rolls[index]=roll
+	# Preserve injury and do not resurrect fallen heroes by changing equipment.
+	if old_hp>0:hp[hero]=clampi(old_hp+max_hp(hero)-old_max,1,max_hp(hero))
+	return true
 
 func equip_item(hero:int,slot:int,id:int)->bool:
-	if battle>=0 or not owned.has(hero) or slot<0 or slot>2 or id<-1 or id>=Loot.ITEMS.size():return false
-	var index:int=hero*3+slot
-	if equipment[index]==id:return false
-	if id>=0 and (int(Loot.ITEMS[id].slot)!=slot or available(id)<1):return false
-	var old_max:int=max_hp(hero)
-	equipment[index]=id
-	hp[hero]=mini(max_hp(hero),int(hp[hero])+maxi(0,max_hp(hero)-old_max))
+	return equip_variant(hero,slot,id,0 if id==-1 else best_variant(id))
+
+func remove_free_variant(id:int,roll:int)->bool:
+	if not Kit.valid(id,roll) or available(id,roll)<1:return false
+	item_counts[id]-=1
+	if roll>0:item_variants[id][roll-1]-=1
+	return true
+
+func sell_variant(id:int,roll:int)->bool:
+	if battle>=0 or not Kit.valid(id,roll) or gold+Kit.value(id,roll)>1000000:return false
+	if not remove_free_variant(id,roll):return false
+	gold+=Kit.value(id,roll)
 	return true
 
 func sell_item(id:int)->bool:
-	if battle>=0 or available(id)<1:return false
-	item_counts[id]-=1
-	gold+=int(Loot.ITEMS[id].value)
-	return true
+	return sell_variant(id,weakest_variant(id))
+
+func preview_variant(hero:int,slot:int,id:int,roll:int)->Dictionary:
+	if hero<0 or hero>=HEROES.size() or slot<0 or slot>2 or not Kit.valid(id,roll) or Loot.ITEMS[id].slot!=slot:return {}
+	var proposed:Array=equipment.duplicate();var proposed_rolls:Array=equipment_rolls.duplicate()
+	proposed[hero*3+slot]=id;proposed_rolls[hero*3+slot]=roll
+	var delta:Dictionary={}
+	for key in ["atk","hp","def","speed","crit_chance"]:delta[key]=Kit.stat(proposed,proposed_rolls,hero,key)-item_stat(hero,key)
+	# Heavy armor and weapons also modify initiative independently of their affixes.
+	if slot==0:
+		var old:int=equipment[hero*3]
+		delta.speed+=(5 if id in [1,3] else -3 if id in [4,5] else 0)-(5 if old in [1,3] else -3 if old in [4,5] else 0)
+	elif slot==1:
+		var old:int=equipment[hero*3+1]
+		delta.speed+=(-4-int(Loot.ITEMS[id].rarity) if id in [7,8,9,10] else 0)-(-4-int(Loot.ITEMS[old].rarity) if old in [7,8,9,10] else 0)
+	for key in ["first","crit","burn","frost","regen","ward","thorns","healing","leech"]:delta[key]=Kit.effect(proposed,proposed_rolls,hero,key)-effect_power(hero,key)
+	var set_index:int=Kit.set_id(id)
+	delta.set=set_index
+	delta.set_before=Kit.set_count(equipment,hero,set_index) if set_index>=0 else 0
+	delta.set_after=Kit.set_count(proposed,hero,set_index) if set_index>=0 else 0
+	return delta
 
 func heal():
 	hp=[]
@@ -1304,7 +1383,7 @@ func open_chest(i:int)->bool:
 	if position.distance_to(point(c.pos))>0.85:return false
 	dungeon_chests.append(i)
 	gold+=int(c.gold)
-	grant_item(int(c.loot))
+	grant_item(int(c.loot),true)
 	return true
 
 func trigger_trap(i:int)->bool:
@@ -1322,14 +1401,14 @@ func win(e:Dictionary)->String:
 	var in_dungeon:bool=Dungeon.is_battle(id)
 	if frontier_active():
 		frontier_defeated.append(id-Frontier.BATTLE_OFFSET)
-		grant_item(int(e.loot))
+		grant_item(int(e.loot),true)
 	elif in_dungeon:
 		var di:int=Dungeon.from_battle(id)
 		dungeon_defeated.append(di)
-		grant_item(int(e.loot))
+		grant_item(int(e.loot),true)
 	else:
 		defeated.append(id)
-		grant_item(int(Loot.WORLD_DROPS[id]))
+		grant_item(int(Loot.WORLD_DROPS[id]),true)
 	gold+=int(e.gold)
 	battle=-1
 	var before:int=level
@@ -1340,7 +1419,8 @@ func win(e:Dictionary)->String:
 		for i in party:hp[i]=mini(max_hp(i),maxi(1,int(hp[i]))+roundi(max_hp(i)*.27))
 	advance_quest()
 	result="Zwycięstwo! +%d złota, +%d EXP"%[e.gold,e.xp]
-	if last_loot>=0:result+=" • "+Loot.ITEMS[last_loot].name
+	if last_loot>=0:result+=" • "+Loot.ITEMS[last_loot].name+" („"+Kit.label(last_roll)+"”)"
+	else:result+=" • Pełny stos łupu"
 	return result
 
 func fight_round()->String:
@@ -1404,6 +1484,12 @@ func enemy_response(e:Dictionary,alive:Array,round_passives:bool=true)->String:
 		cover=2+tree_bonus(target,"front_guard")
 		for hero in living_front():
 			if hero!=target:cover+=tree_bonus(hero,"ally_front_guard")
+	var area:bool=(e.pattern=="tide" and turn%4==0) or (e.pattern in ["cleave","blizzard","inferno"] and turn%3==0)
+	var armor_id:int=equipment[target*3+1]
+	var trigger:bool=not area and armor_id in [9,10] and legendary_rounds[target]!=turn
+	if trigger:
+		legendary_rounds[target]=turn
+		if armor_id==9:cover+=6
 	var hit:int=maxi(1,int(e.atk)-defense(target)-cover-effect_power(target,"ward")-mini(25,frost)-status("shield")-status("slow"))
 	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
 	last_hit=hit
@@ -1434,6 +1520,9 @@ func enemy_response(e:Dictionary,alive:Array,round_passives:bool=true)->String:
 	if party.all(func(i):return hp[i]<=0):
 		lose()
 		return pattern
+	if trigger:
+		if armor_id==9:apply_status("slow",2,8)
+		else:apply_status("burn",2,5)
 	if round_passives:party_round_passives(alive)
 	hit_selected(effect_power(target,"thorns")+(tree_bonus(target,"front_thorns") if front_rank(target) else 0),e)
 	return pattern
@@ -1661,7 +1750,7 @@ func is_explored(r:int,p:Vector2)->bool:
 	return explored_lookup.has(Frontier.chunk_id(r,p))
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -1767,6 +1856,10 @@ func restore(original:Dictionary)->bool:
 		data.tree_ranks.resize(HEROES.size()*2)
 		data.tree_ranks.fill(0)
 		data.version=14
+	if data.get("version")==14:
+		data.item_variants=Kit.empty_counts()
+		data.equipment_rolls=[];data.equipment_rolls.resize(HEROES.size()*3);data.equipment_rolls.fill(0)
+		data.version=15
 	if data.get("version")!=VERSION:return false
 	if not data.get("auto_battle",false) is bool or not data.get("battle_fast",false) is bool:return false
 	if not valid_ids(data.get("explored_chunks"),4*Frontier.CHUNKS*Frontier.CHUNKS,4*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),196,196):return false
@@ -1796,6 +1889,18 @@ func restore(original:Dictionary)->bool:
 	if not data.get("world_return") is Array or data.world_return.size()!=2:return false
 	for n in data.world_return:
 		if not typeof(n) in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(n)) or n<0 or n>Frontier.SIZE-1:return false
+	if not valid_fixed(data.get("equipment_rolls"),HEROES.size()*3,0,Kit.VARIANTS-1) or not data.get("item_variants") is Array or data.item_variants.size()!=Loot.ITEMS.size():return false
+	var normalized_variants:Array=[]
+	for id in Loot.ITEMS.size():
+		if not valid_fixed(data.item_variants[id],Kit.VARIANTS-1,0,999):return false
+		var sum:int=0
+		for roll in range(1,Kit.VARIANTS):
+			var count:int=int(data.item_variants[id][roll-1])
+			if count>0 and not Kit.valid(id,roll):return false
+			sum+=count
+		if sum>int(data.item_counts[id]):return false
+		normalized_variants.append(data.item_variants[id].map(func(n):return int(n)))
+	var normalized_rolls:Array=data.equipment_rolls.map(func(n):return int(n))
 	var normalized_equipment:Array=data.equipment.map(func(n):return int(n))
 	var normalized_owned:Array=[]
 	if data.get("owned") is Array:normalized_owned=data.owned.map(func(n):return int(n) if typeof(n) in [TYPE_INT,TYPE_FLOAT] else -1)
@@ -1806,6 +1911,18 @@ func restore(original:Dictionary)->bool:
 	for index in normalized_equipment.size():
 		var id:int=normalized_equipment[index]
 		if id>=0 and (int(Loot.ITEMS[id].slot)!=index%3 or not normalized_owned.has(floori(index/3.0)) or normalized_equipment.count(id)>data.item_counts[id]):return false
+		var roll:int=normalized_rolls[index]
+		if id<0:
+			if roll!=0:return false
+			continue
+		if not Kit.valid(id,roll):return false
+		var available_count:int=int(data.item_counts[id]) if roll==0 else normalized_variants[id][roll-1]
+		if roll==0:
+			for n in normalized_variants[id]:available_count-=n
+		var used:int=0
+		for j in normalized_equipment.size():
+			if normalized_equipment[j]==id and normalized_rolls[j]==roll:used+=1
+		if used>available_count:return false
 	for item in data.pos:
 		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(item)) or item<0 or item>Frontier.SIZE-1:return false
 	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),4,0,2):return false
@@ -1841,9 +1958,7 @@ func restore(original:Dictionary)->bool:
 		if not data.get("hp") is Array or data.hp.size()!=HEROES.size():return false
 		for i in HEROES.size():
 			var limit:int=int(HEROES[i].hp)+(int(data.level)-1)*12+int(data.gear[i])*7+int(data.vitality[i])*14+int(data.research[2])*10+12*int(data.attributes[i*6+2])+Classes.bonus(data.tree_ranks,i,"hp")
-			for slot in range(3):
-				var item_id:int=normalized_equipment[i*3+slot]
-				if item_id>=0:limit+=int(Loot.ITEMS[item_id].hp)
+			limit+=Kit.stat(normalized_equipment,normalized_rolls,i,"hp")
 			if not valid_int(data.hp[i],0,limit):return false
 		if not data.party.any(func(i):return data.hp[int(i)]>0):return false
 	for f in data.facilities:
@@ -1878,6 +1993,8 @@ func restore(original:Dictionary)->bool:
 	discovered=data.discovered.map(func(n):return int(n))
 	item_counts=data.item_counts.map(func(n):return int(n))
 	equipment=normalized_equipment
+	equipment_rolls=normalized_rolls
+	item_variants=normalized_variants
 	dungeon=int(data.dungeon)
 	world_return=point(data.world_return)
 	dungeon_defeated=data.dungeon_defeated.map(func(n):return int(n))

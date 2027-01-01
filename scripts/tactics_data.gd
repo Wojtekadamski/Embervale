@@ -11,7 +11,7 @@ const WEAPON_SKILLS={
 	2:{"name":"Krąg płomieni","desc":"Dodatkowy żar i podpalenie na 3 rundy.","cd":5,"color":"ffa363"},
 	3:{"name":"Cięcie w mroku","desc":"Dodatkowe przebicie i podatność na 2 rundy.","cd":4,"color":"b3b2ec"},
 	4:{"name":"Lodowe więzy","desc":"Osłabienie ciosów na 2 rundy i dodatkowy atak.","cd":5,"color":"a0ddf2"},
-	5:{"name":"Pożeracz dusz","desc":"Dodatkowy cios i leczenie właściciela broni.","cd":5,"color":"e8b969"}
+	5:{"name":"Pożeracz dusz","desc":"Cios i leczenie; +12 obraż. poniżej połowy HP.","cd":5,"color":"e8b969"}
 }
 
 const ATTRIBUTES=[
