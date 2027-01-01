@@ -1,6 +1,14 @@
 # Embervale 🏰
 
-Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
+Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
+
+## 1.3.0-alpha — Pogranicze
+
+- Każda z czterech krain ma teraz mapę 60 × 60 zamiast 25 × 25 (5,76× więcej pól). Dawne miejsca, identyfikatory i postępy pozostały na swoich współrzędnych. Osobne przebiegi rzek i wąwozów, przejezdne mosty, drogi i odnogi; nawigacja A* prowadzi drużynę wokół fizycznych przeszkód.
+- 32 nowe oddziały (8 w każdej krainie, po 2–3 osobnych przeciwników), w tym cztery elity i czterej minibossowie. W arenie dotknij konkretnego wroga: każdy ma własne HP, zbroję i statusy. Kontratakuje kolejny żywy przeciwnik, pozostali zwiększają jego siłę; łucznicy atakują ostatnią linię, kapłani leczą rannych, strażnicy mają pancerz, bestie obszarowe ciosy. Cztery oddziały zasadzki ujawniają się dopiero po zbliżeniu lub śledzeniu zadania. Pokonanie ostatniego wroga przyznaje łup raz. Dotychczasowe starcia pojedyncze nadal grywalne.
+- 32 nowe miejsca do odkrycia (w tym 8 ukrytych do momentu zbliżenia lub śledzenia zadania), 32 składy zasobów i 12 obozów szybkiej podróży. W zwykłym miejscu można zbadać je ostrożnie albo zaryzykować: 50% na podwójne złoto i +20 EXP, inaczej pułapka odbierająca 15% maks. HP żywym bohaterom. Każde wydarzenie jednorazowe.
+- Mapa → Mapa krainy: pełny plan 60 × 60, znaczniki oddziałów, odkryć, zapasów i drużyny, kliknięcie prowadzi do celu. Po rozpaleniu sygnału w obozie można przenieść się do niego i odpocząć. Dziennik zadań → Eksploracja pogranicza wskazuje kolejne niedokończone wydarzenie.
+- Zapis v10 migruje v1–9, nowe listy odkryć, zapasów i pokonanych grup; istniejące kampanie, atrybuty i ekwipunek pozostają. Testy ścieżek do każdego nowego miejsca, mostów, walk grupowych, oddzielnych statusów, leczenia wroga, ataku na tył, jednorazowej nagrody, migracji, rzeczywistego dotyku atlasu/areny i powrotu do gry.
 
 ## 1.2.0-alpha — Taktyka i rozwój drużyny
 
@@ -128,6 +136,7 @@ godot --headless --script tests/economy_test.gd
 godot --headless --script tests/story_test.gd
 godot --headless --script tests/chronicle_test.gd
 godot --headless --script tests/tactics_test.gd
+godot --headless --script tests/frontier_test.gd
 godot --headless --script tests/update_backup_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
@@ -145,7 +154,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 7. [x] Cztery akty, rozgałęziona fabuła, nowy region i dwa zakończenia (0.9.0).
 8. [x] Workflow stałego podpisu APK i mechanizm pobierania oraz sprawdzania aktualizacji (1.0.0-alpha).
 9. [x] Arena turowa, zdolności broni, trudności, atrybuty i lista zadań (1.2.0).
-10. [ ] Rozbudowa map, urozmaicone grupy wrogów, elity i wydarzenia eksploracyjne.
+10. [x] Większe mapy 60×60, zróżnicowane grupy wrogów, elity, minibossowie i eksploracja (1.3.0).
 11. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia

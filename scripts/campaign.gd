@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 9
+const VERSION = 10
+const Frontier=preload("res://scripts/frontier_data.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
 const Story=preload("res://scripts/story_data.gd")
@@ -408,10 +409,187 @@ func cast_weapon(i:int)->int:
 			return roundi(attack(i)*.95)
 	return 0
 
+var frontier_defeated:Array=[]
+var frontier_sites:Array=[]
+var frontier_caches:Array=[]
+var foe_hp:Array=[]
+var foe_target:int=0
+var foe_effects:Array=[]
+const FOE_STATUS=["burn","bleed","poison","vulnerable","slow"]
+
+func frontier_active()->bool:
+	return battle>=Frontier.BATTLE_OFFSET
+
+func group_data()->Dictionary:
+	return Frontier.group(battle-Frontier.BATTLE_OFFSET)
+
+func group_foe(index:int)->Dictionary:
+	var g:Dictionary=group_data()
+	var e:Dictionary=g.foes[index].duplicate()
+	var diff:Dictionary=Tactics.DIFFICULTIES[difficulty]
+	e.hp=roundi(e.hp*diff.hp)
+	e.atk=roundi(e.atk*diff.atk)
+	e.gold=roundi(g.gold*diff.reward)
+	e.xp=roundi(g.xp*diff.reward)
+	e.loot=g.loot
+	e.pos=g.pos
+	return e
+
+func live_foes()->Array:
+	var ids:Array=[]
+	for i in foe_hp.size():
+		if foe_hp[i]>0:ids.append(i)
+	return ids
+
+func save_foe_effects():
+	if not frontier_active() or foe_target<0 or foe_target>=foe_effects.size():return
+	var data:Dictionary={}
+	for k in FOE_STATUS:
+		if statuses.has(k):data[k]=[statuses[k],status_power[k]]
+	foe_effects[foe_target]=data
+
+func select_foe(i:int)->bool:
+	if not frontier_active() or i<0 or i>=foe_hp.size() or foe_hp[i]<=0:return false
+	save_foe_effects()
+	foe_target=i
+	enemy_hp=foe_hp[i]
+	for k in FOE_STATUS:
+		statuses.erase(k)
+		status_power.erase(k)
+	for k in foe_effects[i]:
+		statuses[k]=foe_effects[i][k][0]
+		status_power[k]=foe_effects[i][k][1]
+	return true
+
+func begin_frontier(i:int)->bool:
+	if dungeon>=0 or battle>=0 or i<0 or i>=Frontier.TOTAL or Frontier.realm(i)!=region or frontier_defeated.has(i):return false
+	var g:Dictionary=Frontier.group(i)
+	if position.distance_to(point(g.pos))>1.3:return false
+	battle=Frontier.BATTLE_OFFSET+i
+	turn=0
+	last_loot=-1
+	reset_combat()
+	foe_hp=[]
+	foe_effects=[]
+	for j in g.foes.size():
+		foe_hp.append(int(group_foe(j).hp))
+		foe_effects.append({})
+	foe_target=0
+	enemy_hp=foe_hp[0]
+	result="Wrogi oddział • wybierz cel"
+	return true
+
+var frontier_event:String=""
+
+func discover_frontier(i:int,risk:bool=false)->bool:
+	if battle>=0 or dungeon>=0 or i<0 or i>=Frontier.TOTAL or Frontier.realm(i)!=region or frontier_sites.has(i):return false
+	var d:Dictionary=Frontier.site(i)
+	if (risk and d.camp) or position.distance_to(point(d.pos))>1.5:return false
+	frontier_sites.append(i)
+	frontier_event="Odkrycie zapisane."
+	var reward:Array=d.reward.duplicate()
+	if risk:
+		if randi_range(0,1)==1:
+			reward[0]+=int(reward[0]) # hidden stash
+			reward[3]+=20
+			frontier_event="Ukryty skarb! Podwójne złoto i +20 EXP."
+		else:
+			frontier_event="Pułapka! Każdy żywy bohater traci 15% maks. HP."
+	gold+=int(reward[0]);wood+=int(reward[1]);stone+=int(reward[2])
+	var before:int=level
+	gain_xp(int(reward[3]));points+=int(reward[4])
+	if level>before:heal()
+	if frontier_event.begins_with("Pułapka"):
+		for hero in party:
+			if hp[hero]>0:hp[hero]=maxi(1,int(hp[hero])-roundi(max_hp(hero)*.15))
+	return true
+
+func frontier_camp_travel(i:int)->bool:
+	if battle>=0 or dungeon>=0 or i<0 or i>=Frontier.TOTAL or not Frontier.is_camp(i) or not frontier_sites.has(i) or Frontier.realm(i)>highest_region():return false
+	region=Frontier.realm(i)
+	position=point(Frontier.site(i).pos)
+	heal()
+	return true
+
+func gather_frontier(i:int)->bool:
+	if battle>=0 or dungeon>=0 or i<0 or i>=Frontier.TOTAL or Frontier.realm(i)!=region or frontier_caches.has(i):return false
+	var d:Dictionary=Frontier.cache(i)
+	if position.distance_to(point(d.pos))>.85:return false
+	match d.type:
+		"gold":gold+=int(d.amount)
+		"wood":wood+=int(d.amount)
+		"stone":stone+=int(d.amount)
+	frontier_caches.append(i)
+	return true
+
+func hit_selected(amount:int,e:Dictionary)->bool:
+	enemy_hp=maxi(0,enemy_hp-amount)
+	if frontier_active():
+		foe_hp[foe_target]=enemy_hp
+		if enemy_hp==0:
+			var alive:Array=live_foes()
+			if alive.is_empty():
+				win(e)
+				return true
+			select_foe(alive[0])
+	elif enemy_hp==0:
+		win(e)
+		return true
+	return false
+
+func counter_foe(round_number:int)->int:
+	var alive:Array=live_foes()
+	return alive[posmod(round_number-1,alive.size())] if not alive.is_empty() else 0
+
+func group_counter(alive:Array)->String:
+	var prior:int=foe_target
+	var attacker:int=counter_foe(turn)
+	select_foe(attacker)
+	var e:Dictionary=group_foe(attacker)
+	e.atk=roundi(e.atk*(1.0+.12*(live_foes().size()-1)))
+	var pattern:String=""
+	if e.pattern=="heal":
+		var weakest:int=-1
+		var ratio:float=1.0
+		for i in live_foes():
+			var frac:float=float(foe_hp[i])/group_foe(i).hp
+			if frac<ratio:ratio=frac;weakest=i
+		if weakest>=0:
+			foe_hp[weakest]=mini(int(group_foe(weakest).hp),int(foe_hp[weakest])+roundi(e.atk*.75)+8)
+			enemy_hp=foe_hp[foe_target]
+			last_hit=0
+			pattern=" • leczenie wroga"
+		else:pattern=enemy_response(e,alive)
+	else:pattern=enemy_response(e,alive)
+	if battle>=0 and foe_hp[prior]>0:select_foe(prior)
+	return pattern
+
+func group_dots()->bool:
+	var prior:int=foe_target
+	for j in live_foes():
+		select_foe(j)
+		var dot:int=status("burn")+status("bleed")+status("poison")
+		last_damage+=dot
+		if hit_selected(dot,group_foe(j)):return true
+	if foe_hp[prior]>0:select_foe(prior)
+	return false
+
+func group_expire():
+	save_foe_effects()
+	expire_statuses()
+	save_foe_effects()
+	for j in foe_effects.size():
+		if j==foe_target:continue
+		for k in foe_effects[j].keys():
+			foe_effects[j][k][0]-=1
+			if foe_effects[j][k][0]<=0:foe_effects[j].erase(k)
+
 func enemy_intent()->String:
 	if battle<0:return ""
-	var e:Dictionary=enemy_data(battle)
+	var e:Dictionary=group_foe(counter_foe(turn+1)) if frontier_active() else enemy_data(battle)
 	var n:int=turn+1
+	if e.pattern=="flank":return "Łucznik • atak na ostatnią linię"
+	if e.pattern=="heal":return "Kapłan • leczy rannego lub atakuje"
 	if e.pattern=="tide":
 		if n%4==0:return "Przypływ • cała drużyna"
 		if n%4==2:return "Topiel • wysysanie zdrowia"
@@ -457,30 +635,28 @@ func take_action(i:int,kind:int)->bool:
 	actions_in_round+=1
 	if first:acted_heroes.append(i)
 	last_damage=dmg
-	enemy_hp=maxi(0,enemy_hp-dmg)
 	var drain:int=effect_power(i,"leech")
 	if drain>0:hp[i]=mini(max_hp(i),int(hp[i])+mini(dmg,drain))
 	var name:String=HEROES[i].name+" • "+("Atak" if kind==0 else Skills.SKILLS[i].short if kind==1 else weapon_skill(i).name)
 	result=name+" • "+str(dmg)+" obr."+(" • KRYT." if last_critical else "")
-	if enemy_hp==0:
-		win(e)
-		return true
+	if hit_selected(dmg,e):return true
 	for j in HEROES.size():
 		if cooldowns[j]>0 and not (kind==1 and i==j):cooldowns[j]-=1
 		if weapon_cooldowns[j]>0 and not (kind==2 and i==j):weapon_cooldowns[j]-=1
 	if actions_in_round>=action_budget:
 		turn+=1
 		actions_in_round=0
-		var dot:int=status("burn")+status("bleed")+status("poison")
-		enemy_hp=maxi(0,enemy_hp-dot)
-		last_damage+=dot
-		if enemy_hp==0:
-			win(e)
-			return true
+		if frontier_active():
+			if group_dots():return true
+		else:
+			var dot:int=status("burn")+status("bleed")+status("poison")
+			last_damage+=dot
+			if hit_selected(dot,e):return true
 		last_counter=true
-		var pattern:String=enemy_response(e,alive)
+		var pattern:String=group_counter(alive) if frontier_active() else enemy_response(e,alive)
 		if battle<0:return true
-		expire_statuses()
+		if frontier_active():group_expire()
+		else:expire_statuses()
 		action_budget=next_budget()
 		result=name+" • %d obr. • Kontratak %d%s"%[last_damage,last_hit,pattern]
 	return true
@@ -785,6 +961,7 @@ func leave_dungeon()->bool:
 	return true
 
 func enemy_data(id:int)->Dictionary:
+	if id>=Frontier.BATTLE_OFFSET:return group_foe(foe_target)
 	var e:Dictionary=(Dungeon.ENEMIES[id-ENEMIES.size()] if id>=ENEMIES.size() else ENEMIES[id]).duplicate()
 	if id==15 and act_claimed[2]>0:
 		if act_choices[2]==0:e.armor-=12
@@ -834,8 +1011,11 @@ func trigger_trap(i:int)->bool:
 
 func win(e:Dictionary)->String:
 	var id:int=battle
-	var in_dungeon:bool=id>=ENEMIES.size()
-	if in_dungeon:
+	var in_dungeon:bool=id>=ENEMIES.size() and id<Frontier.BATTLE_OFFSET
+	if id>=Frontier.BATTLE_OFFSET:
+		frontier_defeated.append(id-Frontier.BATTLE_OFFSET)
+		grant_item(int(e.loot))
+	elif in_dungeon:
 		var di:int=id-ENEMIES.size()
 		dungeon_defeated.append(di)
 		grant_item(int(e.loot))
@@ -856,7 +1036,7 @@ func win(e:Dictionary)->String:
 	return result
 
 func fight_round()->String:
-	if battle<0:return ""
+	if battle<0 or frontier_active():return ""
 	turn+=1
 	var e:Dictionary=enemy_data(battle)
 	var damage:int=0
@@ -904,7 +1084,7 @@ func fight_round()->String:
 	return result
 
 func enemy_response(e:Dictionary,alive:Array)->String:
-	var target:int=alive[0]
+	var target:int=alive[-1] if e.pattern=="flank" else alive[0]
 	var frost:int=0
 	if turn%3==0:
 		for i in alive:frost+=effect_power(i,"frost")
@@ -945,8 +1125,7 @@ func enemy_response(e:Dictionary,alive:Array)->String:
 	if status("renew")>0:heal_weakest(alive,status("renew"))
 	for i in alive:
 		if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+effect_power(i,"regen"))
-	enemy_hp=maxi(0,enemy_hp-effect_power(target,"thorns"))
-	if enemy_hp==0:win(e)
+	hit_selected(effect_power(target,"thorns"),e)
 	return pattern
 
 func heal_weakest(alive:Array,amount:int):
@@ -1030,7 +1209,7 @@ func discover(i:int)->bool:
 var tracked_task:int=0
 
 func task_pin(i:int)->bool:
-	if i<0 or i>3 or battle>=0:return false
+	if i<0 or i>4 or battle>=0:return false
 	tracked_task=i
 	return true
 
@@ -1102,10 +1281,18 @@ func task_target(i:int)->Dictionary:
 			for j in range(region*2,region*2+2):
 				if tale_choices[j]<0:return task_place("poi",Chronicle.TALES[j].site,region,"Opowieść: "+Chronicle.TALES[j].title)
 			return {"done":true,"goal":"Obie opowieści ukończone"}
+		4:
+			for j in range(region*8,region*8+8):
+				for kind in ["frontier_site","frontier_enemy","frontier_cache"]:
+					var visited:bool=frontier_sites.has(j) if kind=="frontier_site" else frontier_defeated.has(j) if kind=="frontier_enemy" else frontier_caches.has(j)
+					if visited:continue
+					var d:Dictionary=Frontier.site(j) if kind=="frontier_site" else Frontier.group(j) if kind=="frontier_enemy" else Frontier.cache(j)
+					return {"kind":kind,"id":j,"region":region,"pos":point(d.pos),"goal":("Zbadaj: "+d.name if kind=="frontier_site" else "Pokonaj oddział: "+d.name if kind=="frontier_enemy" else "Zbierz zapasy"),"done":false}
+			return {"done":true,"goal":"Pogranicze oczyszczone"}
 	return {"done":true,"goal":"Brak celu"}
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -1180,8 +1367,15 @@ func restore(original:Dictionary)->bool:
 		data.attributes.resize(HEROES.size()*6)
 		data.attributes.fill(0)
 		data.version=9
+	if data.get("version")==9:
+		data.frontier_defeated=[]
+		data.frontier_sites=[]
+		data.frontier_caches=[]
+		data.version=10
 	if data.get("version")!=VERSION:return false
-	if not valid_fixed(data.get("attributes"),HEROES.size()*6,0,ATTRIBUTE_CAP) or not valid_int(data.get("tracked_task",0),0,3):return false
+	for key in ["frontier_defeated","frontier_sites","frontier_caches"]:
+		if not valid_ids(data.get(key),Frontier.TOTAL,Frontier.TOTAL):return false
+	if not valid_fixed(data.get("attributes"),HEROES.size()*6,0,ATTRIBUTE_CAP) or not valid_int(data.get("tracked_task",0),0,4):return false
 	if not valid_int(data.get("difficulty"),0,Tactics.DIFFICULTIES.size()-1):return false
 	if not valid_fixed(data.get("tale_choices"),Chronicle.TALES.size(),-1,1):return false
 	if not valid_fixed(data.get("act_choices"),4,-1,1) or not valid_fixed(data.get("act_claimed"),4,0,1):return false
@@ -1203,7 +1397,7 @@ func restore(original:Dictionary)->bool:
 	if not valid_int(data.get("dungeon"),-1,2) or not valid_fixed(data.get("item_counts"),Loot.ITEMS.size(),0,999) or not valid_fixed(data.get("equipment"),HEROES.size()*3,-1,Loot.ITEMS.size()-1):return false
 	if not data.get("world_return") is Array or data.world_return.size()!=2:return false
 	for n in data.world_return:
-		if not typeof(n) in [TYPE_FLOAT,TYPE_INT] or n<0 or n>24:return false
+		if not typeof(n) in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(n)) or n<0 or n>Frontier.SIZE-1:return false
 	var normalized_equipment:Array=data.equipment.map(func(n):return int(n))
 	var normalized_owned:Array=[]
 	if data.get("owned") is Array:normalized_owned=data.owned.map(func(n):return int(n) if typeof(n) in [TYPE_INT,TYPE_FLOAT] else -1)
@@ -1211,7 +1405,7 @@ func restore(original:Dictionary)->bool:
 		var id:int=normalized_equipment[index]
 		if id>=0 and (int(Loot.ITEMS[id].slot)!=index%3 or not normalized_owned.has(floori(index/3.0)) or normalized_equipment.count(id)>data.item_counts[id]):return false
 	for item in data.pos:
-		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or item<0 or item>24:return false
+		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(item)) or item<0 or item>Frontier.SIZE-1:return false
 	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),4,0,2):return false
 	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()],["dungeon_defeated",Dungeon.ENEMIES.size(),Dungeon.ENEMIES.size()],["dungeon_chests",Dungeon.CHESTS.size(),Dungeon.CHESTS.size()],["dungeon_traps",Dungeon.TRAPS.size(),Dungeon.TRAPS.size()]]:
 		if not valid_ids(data.get(entry[0]),entry[1],entry[2]):return false
@@ -1226,6 +1420,11 @@ func restore(original:Dictionary)->bool:
 	if data.act_claimed[2]>0 and not normalized_defeated.has(11):return false
 	if data.act_claimed[3]>0 and not normalized_defeated.has(15):return false
 	if data.region>unlocked or data.discovered.any(func(i):return discovery_region(int(i))>unlocked):return false
+	for key in ["frontier_defeated","frontier_sites","frontier_caches"]:
+		if data[key].any(func(i):return Frontier.realm(int(i))>unlocked):return false
+	if data.dungeon<0 and not Frontier.passable(Vector2i(point(data.pos).round()),int(data.region)):
+		# Old edge positions (including zero) relocate to the nearest traversable cell.
+		data.pos=[Frontier.nearest_walkable(point(data.pos),int(data.region)).x,Frontier.nearest_walkable(point(data.pos),int(data.region)).y]
 	if data.dungeon>=0:
 		if int(data.dungeon)!=int(data.region) or not Dungeon.passable(int(data.dungeon),Vector2i(roundi(data.pos[0]),roundi(data.pos[1]))):return false
 		var found:Array=data.discovered.map(func(n):return int(n))
@@ -1282,6 +1481,9 @@ func restore(original:Dictionary)->bool:
 	difficulty=int(data.difficulty)
 	attributes=data.attributes.map(func(n):return int(n))
 	tracked_task=int(data.get("tracked_task",0))
+	frontier_defeated=data.frontier_defeated.map(func(n):return int(n))
+	frontier_sites=data.frontier_sites.map(func(n):return int(n))
+	frontier_caches=data.frontier_caches.map(func(n):return int(n))
 	position=point(data.pos)
 	battle=-1
 	auto_skills=data.get("auto_skills",true)

@@ -219,7 +219,7 @@ func run():
 		fail("quest journal")
 		return
 	await snap("tasks")
-	await tap(935,501)
+	await tap(935,442)
 	if game.state.tracked_task!=2 or game.modal!="" or not game.approaching_npc:
 		fail("pin and guide to actual NPC")
 		return
@@ -420,6 +420,88 @@ func run():
 	if game.state.dungeon!=-1:
 		fail("leave dungeon")
 		return
+	# Large map, pathfinding across natural barriers, new site and camp.
+	await tap(1170,294)
+	await tap(883,131)
+	if game.modal!="atlas":
+		fail("regional atlas")
+		return
+	await snap("atlas")
+	var frontier=preload("res://scripts/frontier_data.gd")
+	var site:Vector2=game.state.point(frontier.site(0).pos)
+	var cell:float=game.ATLAS_RECT.size.x/60
+	var atlas_point:Vector2=game.ATLAS_RECT.position+site*cell+Vector2.ONE*cell*.5
+	await tap(atlas_point.x,atlas_point.y)
+	if game.approaching_frontier!=0:
+		fail("atlas waypoint")
+		return
+	# Simulate ordinary movement along the generated path.
+	for step in range(400):
+		game.move_world(.15)
+		if game.state.position.distance_to(site)<.5:break
+		if not frontier.passable(Vector2i(game.state.position.round()),0):
+			fail("walked into barrier")
+			return
+	await process_frame
+	await process_frame
+	if game.modal!="frontier_site":
+		fail("arrival at new site")
+		return
+	await snap("frontier-site")
+	await tap(778,502)
+	if not game.state.frontier_sites.has(0):
+		fail("unlock fast travel")
+		return
+	await tap(1032,130)
+	# Exercise crossing and pathfinding independent of scripted combat.
+	game.target=Vector2(49,44)
+	for step in range(700):
+		game.move_world(.12)
+		if not frontier.passable(Vector2i(game.state.position.round()),0):
+			fail("walked into river or ravine")
+			return
+		if game.state.position.distance_to(game.target)<.1:break
+	if game.state.position.distance_to(Vector2(49,44))>.2:
+		fail("large map destination unreachable")
+		return
+	game.camera=game.state.position
+	await process_frame
+	await process_frame
+	await snap("frontier-world")
+	await tap(1170,294)
+	await tap(883,131)
+	await tap(887,474)
+	if game.state.position.distance_to(site)>.1 or game.modal!="":
+		fail("camp travel action")
+		return
+	# Actual group UI: freely choose an enemy and defeat both before rewards.
+	game.state.position=game.state.point(frontier.group(0).pos)
+	game.camera=game.state.position
+	game.target=game.state.position
+	await process_frame
+	await process_frame
+	if not game.state.frontier_active() or game.state.foe_hp.size()!=2:
+		fail("frontier group opens arena")
+		return
+	await snap("group-arena")
+	await tap(1113,238)
+	if game.state.foe_target!=1:
+		fail("target selection")
+		return
+	game.state.foe_hp=[1,1]
+	game.state.enemy_hp=1
+	await tap(150,270)
+	await tap(200,682)
+	if not game.state.frontier_active() or game.state.foe_hp[1]!=0 or game.state.foe_target!=0:
+		fail("only chosen foe defeated")
+		return
+	await create_timer(.40).timeout
+	await tap(365,270)
+	await tap(200,682)
+	if game.state.battle>=0 or game.modal!="battle_result" or not game.state.frontier_defeated.has(0):
+		fail("group victory after both foes")
+		return
+	await tap(640,610)
 	# Choose actual story branch through NPC dialogue, earn unlock and travel.
 	game.state.defeated.append_array([7,10,11])
 	game.state.quest=5

@@ -50,6 +50,8 @@ jobs:
           grep -q 'EMBER_CHRONICLE: .*0 failed' /tmp/chronicle.log
           godot --headless --script tests/tactics_test.gd | tee /tmp/tactics.log
           grep -q 'EMBER_TACTICS: .*0 failed' /tmp/tactics.log
+          godot --headless --script tests/frontier_test.gd | tee /tmp/frontier.log
+          grep -q 'EMBER_FRONTIER: .*0 failed' /tmp/frontier.log
           godot --headless --script tests/update_backup_test.gd | tee /tmp/update.log
           grep -q 'EMBER_UPDATE_BACKUP: .*0 failed' /tmp/update.log
           godot --headless --script tests/pixel_art_test.gd | tee /tmp/pixel.log
@@ -237,4 +239,4 @@ jobs:
             echo "Release already exists; refusing to overwrite published assets."
             exit 1
           fi
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, four acts, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, four acts, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, 60x60 worlds, multi-enemy frontier groups, fast travel, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256
