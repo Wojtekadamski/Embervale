@@ -1,5 +1,6 @@
 extends Node2D
 const Campaign=preload("res://scripts/campaign.gd")
+const Skills=preload("res://scripts/skill_data.gd")
 const Loot=preload("res://scripts/loot_data.gd")
 const Dungeon=preload("res://scripts/dungeon_data.gd")
 const ITEM_ART:Texture2D=preload("res://assets/loot/items.png")
@@ -106,11 +107,11 @@ func _process(dt):
 	if state.battle>=0 and modal=="":
 		is_walking=false
 		battle_timer+=dt
-		if battle_timer>=0.76:
+		if battle_timer>=(1.05 if state.auto_skills else 1.65):
 			battle_timer=0
 			var prev:int=state.battle
 			var message:String=state.fight_round()
-			flash=0.22
+			flash=0.42
 			if prev>=0 and state.battle<0:
 				tell("Zwycięstwo • Łup: "+Loot.ITEMS[state.last_loot].name if state.last_loot>=0 else message)
 				dungeon_path.clear()
@@ -487,8 +488,9 @@ func npc_art(p:Vector2,r:int):
 
 func effect(p:Vector2,enemy_id:int):
 	# A brief pixelated impact star, slash and orange/blue magical motes.
-	var f:float=clampf(flash/0.22,0,1)
+	var f:float=clampf(flash/0.42,0,1)
 	var c:Color=Color("#bfe9ff") if state.region==1 else Color("#ffd487")
+	if not state.last_casts.is_empty():c=Color(Skills.SKILLS[state.last_casts[-1]].color)
 	var h:float=float(DUN_HEIGHTS[enemy_id-Campaign.ENEMIES.size()] if enemy_id>=Campaign.ENEMIES.size() else ENEMY_HEIGHTS[enemy_id])
 	var q:Vector2=p+Vector2(0,-h*0.75)
 	for j in range(8):
@@ -500,6 +502,15 @@ func effect(p:Vector2,enemy_id:int):
 	for j in range(7):
 		var point:Vector2=(q+Vector2(j*6-18,roundf(-j*2+10))).round()
 		draw_rect(Rect2(point,Vector2(7,4)),Color(Color("#fff2c4"),f))
+	centered("−"+str(state.last_damage),Rect2(q+Vector2(-55,-35-(1-f)*42),Vector2(110,25)),23,c)
+	for j in state.last_casts.size():
+		var skill:Dictionary=Skills.SKILLS[state.last_casts[j]]
+		var origin:Vector2=iso(state.position)+Vector2((j-2)*16,-65)
+		var travel:Vector2=origin.lerp(q,1-f)
+		var tint=Color(skill.color)
+		draw_line(travel.lerp(origin,.25),travel,tint,3,true)
+		draw_circle(travel,5,tint)
+		draw_arc(q,23+(1-f)*22,0,TAU,32,Color(tint,f*.7),2,true)
 
 func _draw():
 	buttons=[]
@@ -685,6 +696,21 @@ func draw_dungeon_world():
 				poly([top+Vector2(-58,0),top+Vector2(0,29),p+Vector2(0,29),p+Vector2(-58,0)],Color("#272631"))
 				poly([top+Vector2(0,29),top+Vector2(58,0),p+Vector2(58,0),p+Vector2(0,29)],Color("#1c202b"))
 				shape(top,Vector2(58,29),Color("#45434d"))
+				var tex:int=posmod(roundi(obj.p.x)*7+roundi(obj.p.y)*13,4)
+				draw_texture_rect_region(TERRAIN_ART,Rect2(top-Vector2(58,29),Vector2(116,58)),Rect2(tex*60,(di*4+2)*30,60,30),Color("#87808b"))
+				# Sloping mortar courses and staggered blocks, not flat monoliths.
+				for row in range(1,3):
+					var left:Vector2=top+Vector2(-58,row*9)
+					var mid:Vector2=top+Vector2(0,29+row*9)
+					var right:Vector2=top+Vector2(58,row*9)
+					draw_line(left,mid,Color("#14151e"),2)
+					draw_line(mid,right,Color("#14151e"),2)
+					for k in range(1,4):
+						var t:float=(k+(row%2)*.5)/4.5
+						var a:Vector2=left.lerp(mid,t)
+						var b:Vector2=mid.lerp(right,t)
+						draw_line(a,a-Vector2(0,8),Color("#181921"),2)
+						draw_line(b,b-Vector2(0,8),Color("#14151d"),2)
 				draw_line(top+Vector2(-56,0),top+Vector2(0,-29),Color("#71665e"),2)
 				for k in range(3):
 					draw_line(p+Vector2(-47+k*16,3+k*8),p+Vector2(-47+k*16,-12+k*8),Color("#393642"),1)
@@ -696,7 +722,12 @@ func draw_dungeon_world():
 				icon(10,p-Vector2(0,60),.62)
 				if state.battle<0:buttons.append({"id":"dchest:"+str(i),"rect":Rect2(p+Vector2(-39,-78),Vector2(78,90))})
 			"hero":
-				unit(p,i,-roundf(absf(sin(clock*10+i))*2) if is_walking else 0,false,.92,hero_facing)
+				var facing:float=hero_facing
+				if state.battle>=0:
+					facing=signf(iso(Campaign.point(state.enemy_data(state.battle).pos)).x-p.x)
+					if facing==0:facing=1
+					if flash>0:p.x+=roundf(facing*flash*32)
+				unit(p,i,-roundf(absf(sin(clock*10+i))*2) if is_walking else 0,false,.92,facing)
 				hpbar(p-Vector2(19,87),38,float(state.hp[i])/state.max_hp(i))
 			"denemy":
 				var facing:float=signf(iso(state.position).x-p.x)
@@ -798,20 +829,45 @@ func draw_hud():
 		draw_arc(center_p,44,PI*.11,PI*.89,36,Color("#392a31"),5,true)
 		draw_arc(center_p,44,PI*.11,PI*(.11+.78*hp_ratio),36,Color("#8dcc93"),4,true)
 		heading_center(Campaign.HEROES[i].name,Rect2(center_p+Vector2(-54,45),Vector2(108,24)),14,PAPER)
-		txt(str(state.attack(i))+" ATK",center_p+Vector2(-22,81),11,GOLD)
+		if state.battle>=0:
+			var skill:Dictionary=Skills.SKILLS[i]
+			var ready:bool=state.can_cast(i)
+			var queued:bool=state.queued_skills.has(i)
+			var cast_color:Color=Color(skill.color)
+			draw_arc(center_p,48,-PI*.94,PI*.04,36,cast_color if ready or queued else Color("#675968"),4,true)
+			if state.hp[i]<=0:
+				centered("POLEGŁ",Rect2(center_p+Vector2(-52,66),Vector2(104,23)),13,Color("#a99da5"))
+			else:
+				centered(skill.short+" "+("✓" if queued else "!" if ready else str(state.cooldowns[i])),Rect2(center_p+Vector2(-53,65),Vector2(106,25)),12,cast_color)
+			if ready:buttons.append({"id":"cast:"+str(i),"rect":Rect2(center_p-Vector2(50,45),Vector2(100,136))})
+		else:txt(str(state.attack(i))+" ATK",center_p+Vector2(-22,81),11,GOLD)
 		if j==0:icon(3,center_p+Vector2(-36,-31),0.50)
 		if state.battle<0:buttons.append({"id":"detail:"+str(i),"rect":Rect2(center_p-Vector2(50,45),Vector2(100,116))})
-	radial_button("party",Vector2(839,704),"Drużyna",4,state.battle<0,true)
-	radial_button("base",Vector2(1001,704),"Osada",5,state.battle<0 and state.dungeon<0)
-	radial_button("home",Vector2(1164,704),"Wyjście" if state.dungeon>=0 else "Powrót",6,state.battle<0)
+	if state.battle>=0:
+		box(Rect2(792,660,465,119),Color("#2b2530"),GOLD,20)
+		button("auto_skills",Rect2(805,673,438,48),"Umiejętności: AUTO" if state.auto_skills else "Umiejętności: RĘCZNIE",true,true)
+		centered("Dotknij gotowej postaci (!) • użyje zdolności w rundzie",Rect2(805,730,438,38),14,PAPER)
+	else:
+		radial_button("party",Vector2(839,704),"Drużyna",4,true,true)
+		radial_button("base",Vector2(1001,704),"Osada",5,state.dungeon<0)
+		radial_button("home",Vector2(1164,704),"Wyjście" if state.dungeon>=0 else "Powrót",6,true)
 	if toast_time>0:
 		var r=Rect2(395,107,680,43)
 		box(r,Color("#33282bf2"),GOLD,19)
 		centered(toast,r,19,GOLD)
 	if state.battle>=0:
-		box(Rect2(405,547,470,86),Color("#422f39f4"),Color("#dc9c7d"),24)
-		heading_center(state.enemy_data(state.battle).name,Rect2(410,552,460,32),19,GOLD)
-		centered(state.result,Rect2(410,587,460,32),16)
+		box(Rect2(367,500,546,143),Color("#422f39f4"),Color("#dc9c7d"),24)
+		heading_center(state.enemy_data(state.battle).name,Rect2(379,503,522,30),19,GOLD)
+		centered(state.result,Rect2(379,534,522,27),16)
+		var names:Array=[]
+		for i in state.last_casts:names.append(Skills.SKILLS[i].short)
+		centered(" • ".join(names) if not names.is_empty() else "Ataki podstawowe",Rect2(379,562,522,27),15,GOLD)
+		var labels:Array=[]
+		var translated={"burn":"Żar","bleed":"Krew","poison":"Trucizna","vulnerable":"Podatność","shield":"Tarcza","slow":"Spowoln.","renew":"Odnowa","rally":"Hymn"}
+		for k in state.statuses:
+			labels.append(translated[k]+" "+str(state.statuses[k]))
+		centered(" • ".join(labels.slice(0,4)),Rect2(379,592,522,22),13,Color("#d2baba"))
+		centered(" • ".join(labels.slice(4)),Rect2(379,614,522,22),13,Color("#afe0bd"))
 		if flash>0:effect(iso(Campaign.point(state.enemy_data(state.battle).pos)),state.battle)
 
 func draw_modal():
@@ -824,7 +880,7 @@ func draw_modal():
 			heading("Witaj w Embervale",Vector2(234,167),31,GOLD)
 			txt("Ostatnia iskra",Vector2(234,224),25)
 			for j in 5:
-				txt(["Dolina zamilkła po pojawieniu się Strażnika Otchłani.","Odbuduj osadę i poprowadź drużynę przez lasy oraz ruiny.","Dotknij terenu, by przesunąć drużynę. Zasoby zbierasz z bliska.","Zbliż się do potwora — bohaterowie walczą automatycznie.","W menu Drużyna rekrutujesz, a w Osadzie ulepszasz budynki."][j],Vector2(234,278+j*45),20)
+				txt(["Dolina zamilkła po pojawieniu się Strażnika Otchłani.","Odbuduj osadę i poprowadź drużynę przez lasy oraz ruiny.","Dotknij terenu, by przesunąć drużynę. Zasoby zbierasz z bliska.","Zbliż się do potwora — bohaterowie walczą automatycznie.","Dotykaj gotowych portretów (!) lub włącz automatyczne zdolności."][j],Vector2(234,278+j*45),20)
 			button("close",Rect2(234,575,330,66),"Rozpocznij wyprawę",true,true)
 		"party":
 			heading("Drużyna • "+str(state.party.size())+"/6  ·  talenty "+str(state.points),Vector2(214,157),25,GOLD)
@@ -860,7 +916,9 @@ func draw_modal():
 			centered(h.role,Rect2(220,450,220,36),21,GOLD)
 			centered("HP "+str(state.max_hp(i))+"  ATK "+str(state.attack(i)),Rect2(220,490,220,34),19)
 			centered("Ekwipunek +"+str(state.gear[i]),Rect2(220,530,220,34),17)
-			txt(h.skill,Vector2(478,210),18)
+			txt(h.skill,Vector2(478,192),15)
+			txt(Skills.SKILLS[i].name+" • "+str(Skills.SKILLS[i].cd)+" rund odpoczynku",Vector2(478,220),17,Color(Skills.SKILLS[i].color))
+			txt(Skills.SKILLS[i].desc,Vector2(230,683),15,GOLD)
 			txt("Punkty talentów: "+str(state.points),Vector2(478,245),22,GOLD)
 			box(Rect2(477,262,591,103),Color("#2f2933"),Color("#9d8769"),10)
 			txt(h.talent+"  "+str(state.talents[i])+"/3",Vector2(493,291),22,GOLD)
@@ -1022,7 +1080,7 @@ func draw_modal():
 		"help":
 			heading("Jak grać",Vector2(234,167),29,GOLD)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 0.6.0-alpha • Podziemia i łupy"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 0.7.0-alpha • Walka i umiejętności"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking)
 			if not update_url.is_empty(): button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)
@@ -1067,6 +1125,7 @@ func action(id:String):
 			update_checker.check()
 		"open_update":
 			if not update_url.is_empty(): OS.shell_open(update_url)
+		"auto_skills": state.auto_skills=not state.auto_skills
 		"party": modal="party"
 		"inventory":
 			selected_slot=0
@@ -1112,6 +1171,9 @@ func action(id:String):
 			var i:int=int(words[1])
 			var ok:bool=false
 			match words[0]:
+				"cast":
+					state.queue_skill(i)
+					return
 				"recruit": ok=state.recruit(i)
 				"slot":
 					selected_slot=i

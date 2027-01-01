@@ -177,6 +177,47 @@ func run():
 		fail("enter dungeon")
 		return
 	await snap("dungeon")
+	# Test actual battle HUD and touch queues without waiting for wall-clock combat.
+	game.state.position=game.state.point(preload("res://scripts/dungeon_data.gd").ENEMIES[0].pos)
+	game.camera=game.state.position
+	game.target=game.state.position
+	if not game.state.begin_dungeon(0):
+		fail("start dungeon combat")
+		return
+	await process_frame
+	await process_frame
+	await tap(1000,696)
+	if game.state.auto_skills:
+		fail("manual toggle touch")
+		return
+	game.state.fight_round()
+	await process_frame
+	await process_frame
+	await tap(76,710)
+	if not game.state.queued_skills.has(0):
+		fail("skill portrait touch")
+		return
+	game.state.fight_round()
+	if not game.state.last_casts.has(0):
+		fail("queued skill not cast")
+		return
+	game.flash=.42
+	await snap("combat")
+	await tap(1000,696)
+	if not game.state.auto_skills:
+		fail("auto toggle touch")
+		return
+	for round_index in range(100):
+		if game.state.battle<0:break
+		game.state.fight_round()
+	if game.state.battle>=0 or not game.state.dungeon_defeated.has(0):
+		fail("dungeon encounter did not finish")
+		return
+	game.state.position=Vector2(3,3)
+	game.target=game.state.position
+	game.camera=game.state.position
+	await process_frame
+	await process_frame
 	if game.dungeon_nav==null or not game.dungeon_nav.is_point_solid(Vector2i(0,0)):
 		fail("dungeon solid wall")
 		return

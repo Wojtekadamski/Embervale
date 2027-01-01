@@ -1,6 +1,14 @@
 # Embervale 🏰
 
-Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki wektorowe i fabuła — bez cudzych assetów.
+Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
+
+## 0.7.0-alpha — Sztuka walki
+
+- Wszystkich dziesięciu bohaterów ma własną aktywną umiejętność, niezależną od dotychczasowego talentu pasywnego. Talenty wzmacniają zdolności.
+- Dotknij przycisku AUTO/RĘCZNIE podczas starcia; portret z wykrzyknikiem oznacza gotowość, liczba oznacza rundy odpoczynku, a haczyk oznacza zaplanowaną aktywację. Zdolność wykonuje się w kolejnej rundzie. Ataki podstawowe pozostają automatyczne. Tryb ręczny daje więcej czasu na decyzję.
+- Osiem efektów: podpalenie, krwawienie, trucizna, podatność (obniża pancerz), tarcza, spowolnienie (osłabia cios), odnowa i hymn. Efekty mają skończony czas, odświeżane bez nieograniczonego kumulowania. Kwas wzmacnia magię i łotra, krwawienie wspiera łuczniczkę, paladyn wspiera strażnika, druid wspiera uzdrowicielkę.
+- Kolorowe pociski i efekty trafień, liczby obrażeń, podgląd użytych umiejętności i pozostałych statusów, kamienne tekstury ścian podziemi. Zapis v4 nadal działa, dodatkowo zachowuje preferowany tryb zdolności.
+- Testy obejmują wszystkie umiejętności, blokady kolejki i cooldownu, wygaśnięcie statusów, synergie, zachowanie starego zapisu oraz dotykową obsługę w prawdziwym lochu.
 
 ## 0.6.0-alpha — Podziemia i łupy
 
@@ -71,6 +79,7 @@ godot --headless --script tests/campaign_test.gd
 godot --headless --script tests/progression_test.gd
 godot --headless --script tests/discovery_test.gd
 godot --headless --script tests/loot_dungeon_test.gd
+godot --headless --script tests/combat_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
 ```
@@ -82,9 +91,10 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 2. [x] Druga faza: regiony, bohaterowie, formacja, talenty, badania, NPC i kampania.
 3. [x] Pixelartowa oprawa postaci, przeciwników i środowiska, podstawowe efekty i animacja ruchu.
 4. [x] Lochy z osobnymi mapami, łupy o rzadkościach i przedmioty z cechami (0.6.0).
-5. [ ] Rozbudowane animacje klatkowe, aktywne umiejętności, gospodarka, zadania losowe i rozgałęziona fabuła.
-6. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
-7. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
+5. [x] Aktywne umiejętności, statusy, synergie i efekty walki (0.7.0).
+6. [ ] Gospodarka, zadania losowe i rozgałęziona fabuła.
+7. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
+8. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia
 Godot 4.8 • GDScript • GL Compatibility • konfiguracja landscape • zapis JSON z walidacją i atomowym zastąpieniem. Kod nie wymaga dodatkowego pluginu ani klucza API.

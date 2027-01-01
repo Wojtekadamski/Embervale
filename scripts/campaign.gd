@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
 const VERSION = 4
+const Skills=preload("res://scripts/skill_data.gd")
 const Loot=preload("res://scripts/loot_data.gd")
 const Dungeon=preload("res://scripts/dungeon_data.gd")
 const HEROES = [
@@ -109,6 +110,73 @@ var battle:int=-1
 var enemy_hp:int=0
 var turn:int=0
 var result:String=""
+# Combat state is encounter-local. The saved v4 campaign remains compatible.
+var auto_skills:bool=true
+var cooldowns:Array=[]
+var queued_skills:Array=[]
+var last_casts:Array=[]
+var statuses:Dictionary={}
+var status_power:Dictionary={}
+var last_damage:int=0
+var last_hit:int=0
+
+func reset_combat():
+	cooldowns.resize(HEROES.size())
+	cooldowns.fill(0)
+	for i in HEROES.size():cooldowns[i]=1+i%3
+	queued_skills.clear()
+	last_casts.clear()
+	statuses.clear()
+	status_power.clear()
+	last_damage=0
+	last_hit=0
+
+func can_cast(i:int)->bool:
+	return battle>=0 and i>=0 and i<HEROES.size() and party.has(i) and hp[i]>0 and cooldowns[i]==0 and not queued_skills.has(i)
+
+func queue_skill(i:int)->bool:
+	if not can_cast(i):return false
+	queued_skills.append(i)
+	return true
+
+func apply_status(key:String,duration:int,power:int):
+	statuses[key]=maxi(int(statuses.get(key,0)),duration)
+	status_power[key]=maxi(int(status_power.get(key,0)),power)
+
+func status(key:String)->int:
+	return int(status_power.get(key,0)) if int(statuses.get(key,0))>0 else 0
+
+func expire_statuses():
+	for key in statuses.keys():
+		statuses[key]-=1
+		if statuses[key]<=0:
+			statuses.erase(key)
+			status_power.erase(key)
+
+func cast_skill(i:int,alive:Array)->int:
+	var rank:int=talents[i]
+	var bonus:int=0
+	cooldowns[i]=int(Skills.SKILLS[i].cd)
+	last_casts.append(i)
+	match i:
+		0:apply_status("shield",2,12+rank*3+(4 if alive.has(5) else 0))
+		1:bonus=roundi(attack(i)*.45)+rank*4+(9 if status("bleed")>0 else 0)
+		2:heal_weakest(alive,22+rank*5+int(research[2])*4+(7 if alive.has(6) else 0)+effect_power(i,"healing"))
+		3:apply_status("burn",3,9+rank*3+(5 if status("vulnerable")>0 else 0))
+		4:apply_status("bleed",3,7+rank*3+(5 if hp[i]<max_hp(i)/2 else 0))
+		5:
+			for j in alive:hp[j]=mini(max_hp(j),int(hp[j])+10+rank*3+effect_power(i,"healing"))
+			apply_status("shield",2,8+rank*2)
+		6:
+			apply_status("slow",2,12+rank*3)
+			apply_status("renew",2,8+rank*3)
+		7:bonus=roundi(attack(i)*.55)+rank*5+(10 if status("vulnerable")>0 else 0)
+		8:
+			apply_status("poison",3,7+rank*3)
+			apply_status("vulnerable",3,4+rank*2)
+		9:apply_status("rally",2,3+rank*2)
+	return bonus
+
 
 func _init():
 	gear.resize(HEROES.size())
@@ -305,6 +373,7 @@ func begin(i:int)->bool:
 	last_loot=-1
 	enemy_hp=ENEMIES[i].hp
 	turn=0
+	reset_combat()
 	result="Do boju!"
 	return true
 
@@ -345,6 +414,7 @@ func begin_dungeon(i:int)->bool:
 	enemy_hp=int(e.hp)
 	turn=0
 	last_loot=-1
+	reset_combat()
 	result="Do boju!"
 	return true
 
@@ -396,11 +466,23 @@ func fight_round()->String:
 	var damage:int=0
 	var alive:Array=party.filter(func(i): return hp[i]>0)
 	if alive.is_empty():return lose()
+	last_casts.clear()
+	# Select only ready, living active heroes; never duplicate a queued cast.
+	var casts:Array=queued_skills.duplicate()
+	if auto_skills:
+		for i in alive:
+			if can_cast(i):casts.append(i)
+	queued_skills.clear()
+	# Setups resolve first so the same round can exploit their synergies.
+	for i in [8,4,0,5,6,9,3,1,7,2]:
+		if casts.has(i) and alive.has(i) and cooldowns[i]==0:
+			damage+=cast_skill(i,alive)
+	damage+=status("burn")+status("bleed")+status("poison")
 	var corrosion:int=5+int(talents[8])*3 if alive.has(8) else 0
-	var armor:int=maxi(0,int(e.armor)-corrosion)
+	var armor:int=maxi(0,int(e.armor)-corrosion-status("vulnerable"))
 	if e.pattern=="guard" and turn%3==0:armor+=10
 	for i in alive:
-		var d:int=attack(i)
+		var d:int=attack(i)+status("rally")
 		var rank:int=talents[i]
 		if i==1 and turn%3==0:d=d*2+rank*8
 		if i==3 and turn%3==0:d+=18+rank*12
@@ -414,14 +496,16 @@ func fight_round()->String:
 		damage+=actual_damage
 		var drain:int=effect_power(i,"leech")
 		if drain>0:hp[i]=mini(max_hp(i),int(hp[i])+mini(actual_damage,drain))
+	last_damage=damage
 	enemy_hp=maxi(0,enemy_hp-damage)
 	if enemy_hp==0:return win(e)
 	var target:int=alive[0]
 	var frost:int=0
 	if turn%3==0:
 		for i in alive:frost+=effect_power(i,"frost")
-	var hit:int=maxi(1,int(e.atk)-int(HEROES[target].def)-item_stat(target,"def")-effect_power(target,"ward")-mini(25,frost))
+	var hit:int=maxi(1,int(e.atk)-int(HEROES[target].def)-item_stat(target,"def")-effect_power(target,"ward")-mini(25,frost)-status("shield")-status("slow"))
 	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
+	last_hit=hit
 	var pattern:String=""
 	if e.pattern in ["cleave","blizzard","inferno"] and turn%3==0:
 		for i in alive:hp[i]=maxi(0,int(hp[i])-maxi(1,roundi(hit*0.45)-effect_power(i,"ward")))
@@ -444,11 +528,15 @@ func fight_round()->String:
 	if alive.has(6) and hp[6]>0 and turn%2==0:
 		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4+effect_power(6,"healing"))
 	if party.all(func(i): return hp[i]<=0):return lose()
+	if status("renew")>0:heal_weakest(alive,status("renew"))
 	for i in alive:
 		if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+effect_power(i,"regen"))
 	enemy_hp=maxi(0,enemy_hp-effect_power(target,"thorns"))
 	if enemy_hp==0:return win(e)
-	result="Runda %d · zadano %d obrażeń%s"%[turn,damage,pattern]
+	for i in HEROES.size():
+		if cooldowns[i]>0 and not last_casts.has(i):cooldowns[i]-=1
+	expire_statuses()
+	result="Runda %d · %d obr.%s"%[turn,damage,pattern]
 	return result
 
 func heal_weakest(alive:Array,amount:int):
@@ -527,7 +615,7 @@ func discover(i:int)->bool:
 	return true
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -578,6 +666,7 @@ func restore(original:Dictionary)->bool:
 		data.hp=[]
 		data.version=VERSION
 	if data.get("version")!=VERSION:return false
+	if not data.get("auto_skills",true) is bool:return false
 	for key in ["gold","wood","stone","xp","points"]:
 		if not valid_int(data.get(key),0,1000000):return false
 	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,5) or not valid_int(data.get("region"),0,2):return false
@@ -642,6 +731,8 @@ func restore(original:Dictionary)->bool:
 	sidequests=data.sidequests.map(func(n):return int(n))
 	position=point(data.pos)
 	battle=-1
+	auto_skills=data.get("auto_skills",true)
+	reset_combat()
 	if legacy:heal()
 	else:hp=data.hp.map(func(n):return int(n))
 	return true

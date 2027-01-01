@@ -36,7 +36,7 @@ func handle_result(result:int,code:int,_headers:PackedStringArray,body:PackedByt
 	if not parsed is Array:
 		completed.emit("Nie udało się odczytać wersji.","")
 		return
-	var best:int=6
+	var best:int=7
 	var tag:String=""
 	for r in parsed:
 		if not r is Dictionary or r.get("draft",true) or not r.get("tag_name","") is String: continue
