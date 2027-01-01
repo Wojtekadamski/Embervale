@@ -36,9 +36,9 @@ Cel: rozbudowany RPG dark fantasy na Androida, z osadą jako centrum przygotowa�
 
 ## 2.3 — Walka i przeciwnicy
 
-- [ ] Nowe role wrogów (kontrola, wsparcie, obrońcy, zabójcy), większe grupy z czytelną kolejką SPD.
-- [ ] Bossowie z unikatowymi kilkufazowymi mechanikami, przewidywalne telegrapy i przeciwdziałania.
-- [ ] Więcej statusów i interakcji klasowych; sprawniejsze AUTO z tymi samymi legalnymi akcjami, co ręczna walka.
+- [x] Nowe role wrogów (kontrola, wsparcie, obrońcy, zabójcy), większe grupy z czytelną kolejką SPD.
+- [x] Bossowie z unikatowymi kilkufazowymi mechanikami, przewidywalne telegrapy i przeciwdziałania.
+- [x] Więcej statusów i interakcji klasowych; sprawniejsze AUTO z tymi samymi legalnymi akcjami, co ręczna walka.
 - Kryterium: odrębne testy trudności, synergie, algorytm nie oszukuje i nie pomija tur; animacje zgodne ze stanem.
 
 ## 2.4 — Endgame

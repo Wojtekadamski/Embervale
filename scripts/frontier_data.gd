@@ -132,20 +132,25 @@ static func layout_pos(base:Array,r:int,k:int)->Array:
 	var p:Vector2=nearest_walkable(at(base)+delta,r)
 	return [roundi(p.x),roundi(p.y)]
 
-static func group(id:int)->Dictionary:
+static func group(id:int,advanced:bool=false)->Dictionary:
 	var r:int=realm(id)
 	var k:int=local(id)
 	var scale:float=[1.0,2.9,5.0,9.0,10.5,12.0][r]
 	var tier:float=1.0+k*.09+(sector(id)*.045 if sector(id)>0 else 0.0)
 	var foes:Array=[]
-	for j in FORMATIONS[k].size():
-		var role:int=FORMATIONS[k][j]
-		var hp:int=roundi([116,75,86,98][role]*scale*tier)
-		var atk:int=roundi([26,23,20,28][role]*scale*.67*tier)
-		var armor:int=roundi([7,2,3,2][role]+r*2)
-		var pattern:String=PATTERNS[role]
-		var name:String=ROLE_NAMES[r][role]
-		var art:int=mini(r,3)*4+[2,1,2,0][role]
+	var roles:Array=FORMATIONS[k].duplicate()
+	# Additional members in remote wilderness; retain original route formations and legacy simulations.
+	if advanced and sector(id)>0 and k in [4,5]:roles.append(4 if k==4 else 3)
+	for j in roles.size():
+		var role:int=roles[j]
+		if advanced and role==1 and (k==3 or sector(id)>0 and k%2==1):role=4
+		var base_role:int=mini(role,3)
+		var hp:int=roundi([116,75,86,98,70][role]*scale*tier)
+		var atk:int=roundi([26,23,20,28,21][role]*scale*.67*tier)
+		var armor:int=roundi([7,2,3,2,2][role]+r*2)
+		var pattern:String=PATTERNS[role] if role<4 else "frost"
+		var name:String=ROLE_NAMES[r][base_role] if role<4 else ["Tkacz korzeni","Tkacz lodu","Tkacz popiołu","Tkacz mgły","Tkacz pyłu","Tkacz nocy"][r]
+		var art:int=mini(r,3)*4+[2,1,2,0,2][role]
 		if (k==7 or (sector(id)>0 and k==5)) and j==0:
 			name=GROUPS[r][7] if sector(id)>0 else GROUPS[r][k]
 			hp=roundi(hp*1.65)
@@ -156,7 +161,12 @@ static func group(id:int)->Dictionary:
 			name="Elitarny "+name
 			hp=roundi(hp*1.36)
 			armor+=4
-		foes.append({"name":name,"hp":hp,"atk":atk,"armor":armor,"pattern":pattern,"art":art})
+		var identity:String=["defender","assassin","support","brute","controller"][role]
+		if (k==7 or (sector(id)>0 and k==5)) and j==0:identity="boss"
+		if advanced and roles.size()==4:
+			hp=roundi(hp*.81)
+			atk=roundi(atk*.94)
+		foes.append({"role":identity,"name":name,"hp":hp,"atk":atk,"armor":armor,"pattern":pattern,"art":art})
 	return {"name":GROUPS[r][7 if sector(id)>0 and k==5 else k]+(" • "+sector_name(sector(id),r) if sector(id)>0 else ""),"pos":far_positions(id,0) if sector(id)>0 else layout_pos(ROUTE_POS[k],r,k),"foes":foes,"tier":2 if k==7 or (sector(id)>0 and k==5) else 1 if k==6 or (sector(id)>0 and k==4) else 0,"gold":roundi((35+k*9)*scale),"xp":roundi((24+k*8)*scale),"loot":[[0,6,11,1,7,3,8,12],[1,7,12,4,13,9,13,14],[2,7,14,4,8,13,10,14],[4,9,12,2,14,8,13,15],[3,8,14,5,9,10,13,15],[4,9,13,2,14,10,8,15]][r][k]}
 
 static func site(id:int)->Dictionary:

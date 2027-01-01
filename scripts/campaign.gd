@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
 const VERSION = 18
+const Roles=preload("res://scripts/combat_roles.gd")
 const Narrative=preload("res://scripts/narrative_data.gd")
 const Village=preload("res://scripts/settlement_data.gd")
 const Kit=preload("res://scripts/gear_variants.gd")
@@ -646,6 +647,8 @@ var auto_battle:bool=false
 var battle_fast:bool=false
 var simulation:bool=false
 var initiative_mode:bool=true # Production battles use SPD; old simulations retain a regression path.
+var hero_combat_effects:Dictionary={}
+var foe_combat_buffs:Dictionary={}
 var initiative_order:Array=[]
 var initiative_index:int=0
 const ENEMY_UNIT_OFFSET:int=100
@@ -756,7 +759,7 @@ func hero_speed(i:int)->int:
 	if w in [1,3]:speed+=5
 	if w in [4,5]:speed-=3
 	if a in [7,8,9,10]:speed-=4+int(Loot.ITEMS[a].rarity)
-	return maxi(10,speed)
+	return maxi(10,speed-12*int(hero_effects(i).get("chill",0)>0))
 
 func foe_speed(j:int)->int:
 	var e:Dictionary=group_foe(j) if frontier_active() else enemy_data(battle)
@@ -811,6 +814,15 @@ func advance_initiative():
 		last_damage+=dot
 		if hit_selected(dot,enemy_data(battle)):return
 	party_round_passives(alive_heroes())
+	for hero in hero_combat_effects:
+		for key in hero_combat_effects[hero].keys():
+			if key=="guard":continue
+			hero_combat_effects[hero][key]-=1
+			if hero_combat_effects[hero][key]<=0:hero_combat_effects[hero].erase(key)
+	for foe in foe_combat_buffs:
+		for key in foe_combat_buffs[foe].keys():
+			foe_combat_buffs[foe][key]-=1
+			if foe_combat_buffs[foe][key]<=0:foe_combat_buffs[foe].erase(key)
 	if frontier_active():group_expire()
 	else:expire_statuses()
 	prepare_initiative()
@@ -834,27 +846,35 @@ func take_enemy_turn()->bool:
 	if frontier_active():select_foe(j)
 	var e:Dictionary=group_foe(j) if frontier_active() else enemy_data(battle)
 	counter_pattern=String(e.pattern)
+	var forecast:Dictionary=foe_intent(j)
 	# Every living opponent acts. Individual group strikes are tuned to avoid multiplying the old group counter by 3.
-	if frontier_active():e.atk=roundi(e.atk*(.67 if foe_hp.size()==2 else .53))
+	if frontier_active():e.atk=roundi(e.atk*(.67 if foe_hp.size()==2 else .53 if foe_hp.size()==3 else .42))
 	var previous_turn:int=turn
 	turn+=1
 	var healed:bool=false
-	if frontier_active() and e.pattern=="heal":
-		var weakest:int=-1
-		var ratio:float=1.0
-		for i in live_foes():
-			var frac:float=float(foe_hp[i])/group_foe(i).hp
-			if frac<ratio:ratio=frac;weakest=i
-		if weakest>=0:
-			foe_hp[weakest]=mini(int(group_foe(weakest).hp),int(foe_hp[weakest])+roundi(e.atk*.75)+8)
+	var pattern:String=""
+	match String(forecast.kind):
+		"heal":
+			var weakest:int=forecast.ally_target
+			var mult:float=.55 if foe_effect_summary(weakest).has("poison") else 1.0
+			foe_hp[weakest]=mini(int(group_foe(weakest).hp),int(foe_hp[weakest])+roundi((e.atk*.75+8)*mult))
 			enemy_hp=foe_hp[foe_target]
 			counter_healed_foe=weakest
 			healed=true
-	var pattern:String=" • leczenie" if healed else enemy_response(e,alive_heroes(),false)
+		"buff":
+			for target in live_foes():
+				if target!=j:apply_foe_buff(target,"rally",2)
+			pattern=" • wzmacnia oddział"
+		"defend":
+			apply_foe_buff(j,"fortify",2)
+			pattern=" • mur tarcz"
+		_:
+			pattern=advanced_enemy_response(e,j,forecast)
+
 	turn=previous_turn
 	if battle<0:return true
 	if frontier_active() and foe_hp[before_target]>0:select_foe(before_target)
-	result=e.name+(" • leczy sojusznika" if healed else " • "+str(last_hit)+" obr."+pattern)
+	result=e.name+(" • leczy sojusznika" if healed else pattern if forecast.kind in ["buff","defend"] else " • "+str(last_hit)+" obr."+pattern)
 	advance_initiative()
 	if last_final_hp.is_empty():last_final_hp=hp.duplicate()
 	return true
@@ -905,7 +925,9 @@ func can_reach(i:int,kind:int,j:int)->bool:
 	return ranged_action(i,kind) or (kind==1 and tree_bonus(i,"pierce_guard")>0) or not has_enemy_guard() or enemy_guard(j)
 
 func can_use_action(i:int,kind:int,j:int=-1)->bool:
-	if not can_act(i) or not can_reach(i,kind,foe_target if j<0 else j):return false
+	if not can_act(i):return false
+	if kind==3:return initiative_mode
+	if not can_reach(i,kind,foe_target if j<0 else j):return false
 	match kind:
 		0:return true
 		1:return cooldowns[i]==0
@@ -964,7 +986,7 @@ func frontier_active()->bool:
 	return battle>=Frontier.BATTLE_OFFSET and battle<Frontier.BATTLE_OFFSET+Frontier.TOTAL
 
 func group_data()->Dictionary:
-	return Frontier.group(battle-Frontier.BATTLE_OFFSET)
+	return Frontier.group(battle-Frontier.BATTLE_OFFSET,initiative_mode)
 
 func group_foe(index:int)->Dictionary:
 	var g:Dictionary=group_data()
@@ -1006,7 +1028,7 @@ func select_foe(i:int)->bool:
 
 func begin_frontier(i:int)->bool:
 	if dungeon>=0 or battle>=0 or i<0 or i>=Frontier.TOTAL or Frontier.realm(i)!=region or frontier_defeated.has(i):return false
-	var g:Dictionary=Frontier.group(i)
+	var g:Dictionary=Frontier.group(i,initiative_mode)
 	if position.distance_to(point(g.pos))>1.3:return false
 	battle=Frontier.BATTLE_OFFSET+i
 	turn=0
@@ -1158,12 +1180,115 @@ func group_expire():
 
 func tactical_copy():
 	var c=get_script().new()
-	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total","tracked_companion","tracked_faction","tracked_task"]:
+	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total","tracked_companion","tracked_faction","tracked_task","counter_pattern","counter_foe_id","counter_healed_foe","last_single_after_action"]:
 		c.set(key,get(key))
-	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","rune_progress","late_act_choices","late_act_claimed","companion_choices","companion_claimed","faction_reward_claimed","frontier_sites","frontier_caches","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","rune_progress","late_act_choices","late_act_claimed","companion_choices","companion_claimed","faction_reward_claimed","frontier_sites","frontier_caches","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage","hero_combat_effects","foe_combat_buffs","last_foe_after_action"]:
 		c.set(key,get(key).duplicate(true))
 	c.simulation=true
 	return c
+
+func hero_effects(hero:int)->Dictionary:
+	return hero_combat_effects.get(hero,{}).duplicate()
+
+func foe_effect_summary(j:int)->Dictionary:
+	var data:Dictionary={}
+	if battle<0:return data
+	if frontier_active():
+		if j<0 or j>=foe_hp.size():return data
+		if j==foe_target:
+			for k in FOE_STATUS:
+				if statuses.has(k):data[k]=[statuses[k],status_power[k]]
+		else:data=foe_effects[j].duplicate(true)
+	else:
+		for k in FOE_STATUS:
+			if statuses.has(k):data[k]=[statuses[k],status_power[k]]
+	for k in foe_combat_buffs.get(j,{}):data[k]=[foe_combat_buffs[j][k],0]
+	return data
+
+func apply_foe_buff(j:int,key:String,duration:int):
+	if not foe_combat_buffs.has(j):foe_combat_buffs[j]={}
+	foe_combat_buffs[j][key]=duration
+
+func apply_hero_effect(hero:int,key:String,duration:int):
+	if not hero_combat_effects.has(hero):hero_combat_effects[hero]={}
+	hero_combat_effects[hero][key]=duration
+
+func foe_role(j:int=0)->String:
+	if battle<0:return ""
+	if frontier_active():return Roles.role(group_foe(j)) if j>=0 and j<foe_hp.size() else ""
+	return Roles.role(enemy_data(battle),Dungeon.is_boss(Dungeon.from_battle(battle)) if Dungeon.is_battle(battle) else battle in [3,7,11,15])
+
+func foe_role_label(j:int=0)->String:return Roles.LABELS.get(foe_role(j),"")
+
+func foe_phase(j:int=0)->int:
+	if foe_role(j)!="boss":return 0
+	var fraction:float=float(foe_hp[j])/group_foe(j).hp if frontier_active() else float(enemy_hp)/enemy_data(battle).hp
+	return 3 if fraction<=.33 else 2 if fraction<=.66 else 1
+
+func foe_intent(j:int=0)->Dictionary:
+	if battle<0 or not unit_alive(ENEMY_UNIT_OFFSET+j) or alive_heroes().is_empty():return {}
+	var e:Dictionary=group_foe(j) if frontier_active() else enemy_data(battle)
+	var target:int=choose_enemy_target(e,alive_heroes())
+	var weak:int=-1
+	var ratio:float=1.0
+	for k in (live_foes() if frontier_active() else []):
+		var frac:float=float(foe_hp[k])/group_foe(k).hp
+		if frac<ratio:ratio=frac;weak=k
+	if foe_role(j)=="boss" and region>=4:e.boss_profile="copper" if region==4 else "eclipse"
+	var intent:Dictionary=Roles.intent(e,foe_role(j),foe_phase(j),turn+1,target,weak,live_foes().size() if frontier_active() else 1)
+	if frontier_active():intent.power=roundi(intent.power*(.67 if foe_hp.size()==2 else .53 if foe_hp.size()==3 else .42))
+	return intent
+
+func advanced_enemy_response(e:Dictionary,j:int,forecast:Dictionary)->String:
+	var target:int=forecast.target
+	var kind:String=forecast.kind
+	var before:Array=hp.duplicate()
+	var alive:Array=alive_heroes()
+	var area:bool=kind=="area"
+	var frost:int=0
+	if turn%3==0:
+		for i in alive:frost+=effect_power(i,"frost")
+	var victims:Array=alive if area else [target]
+	var total:int=0
+	var thorn:int=0
+	for i in victims:
+		var cover:int=0
+		if front_rank(i):
+			cover=2+tree_bonus(i,"front_guard")
+			for hero in living_front():
+				if hero!=i:cover+=tree_bonus(hero,"ally_front_guard")
+		var trigger:bool=not area and equipment[i*3+1] in [9,10] and legendary_rounds[i]!=turn
+		if trigger:
+			legendary_rounds[i]=turn
+			if equipment[i*3+1]==9:cover+=6
+		var amount:int=int(e.atk)
+		if foe_combat_buffs.get(j,{}).has("rally"):amount=roundi(amount*1.12)
+		var hit:int=maxi(1,amount-defense(i)-cover-effect_power(i,"ward")-mini(25,frost)-status("shield")-status("slow"))
+		if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(.55-float(talents[0])*.08)))
+		if area:hit=maxi(1,roundi(hit*(.52 if e.pattern=="tide" else .45))-effect_power(i,"ward"))
+		var guarded:bool=hero_effects(i).has("guard")
+		var marked:bool=hero_effects(i).has("mark")
+		if guarded:
+			hit=maxi(1,roundi(hit*.55));hero_combat_effects[i].erase("guard")
+		elif kind=="control":
+			apply_hero_effect(i,"mark" if e.pattern=="inferno" else "chill",2)
+		if marked:hit=maxi(1,roundi(hit*1.12))
+		hp[i]=maxi(0,int(hp[i])-hit)
+		total+=int(before[i])-int(hp[i])
+		counter_damage[i]=int(before[i])-int(hp[i])
+		if not area:
+			thorn=effect_power(i,"thorns")+(tree_bonus(i,"front_thorns") if front_rank(i) else 0)
+			if trigger:
+				if equipment[i*3+1]==9:apply_status("slow",2,8)
+				else:apply_status("burn",2,5)
+	last_hit=total
+	if kind=="drain":
+		var heal_ratio:float=.35 if status("poison")<=0 else .18
+		enemy_hp=mini(int(e.hp),enemy_hp+roundi(total*heal_ratio))
+		if frontier_active():foe_hp[foe_target]=enemy_hp
+	if alive_heroes().is_empty():lose();return " • "+forecast.label
+	hit_selected(thorn,e)
+	return " • "+forecast.label
 
 func enemy_intent()->String:
 	if battle<0:return ""
@@ -1173,6 +1298,9 @@ func enemy_intent()->String:
 			if initiative_order[k]>=ENEMY_UNIT_OFFSET and unit_alive(initiative_order[k]):
 				incoming=initiative_order[k]-ENEMY_UNIT_OFFSET
 				break
+	if initiative_mode:
+		var intent:Dictionary=foe_intent(incoming)
+		if not intent.is_empty():return intent.label+" • "+intent.detail
 	var e:Dictionary=group_foe(incoming) if frontier_active() else enemy_data(battle)
 	var n:int=turn+1
 	if e.pattern=="flank":return "Łucznik • atak na ostatnią linię"
@@ -1189,6 +1317,21 @@ func enemy_intent()->String:
 
 func take_action(i:int,kind:int)->bool:
 	if not can_use_action(i,kind):return false
+	if hero_combat_effects.has(i):hero_combat_effects[i].erase("guard")
+	if kind==3:
+		last_actor=i;last_counter=false;last_critical=false;last_weapon=-1;last_casts.clear()
+		counter_damage.clear();counter_pattern="";counter_foe_id=-1;counter_healed_foe=-1
+		last_damage=0;last_hit=0;last_action_hp=hp.duplicate();last_final_hp=[]
+		last_foe_after_action=foe_hp.duplicate();last_single_after_action=enemy_hp
+		apply_hero_effect(i,"guard",1)
+		actions_in_round+=1;action_count+=1
+		result=HEROES[i].name+" • Osłona"
+		for j in HEROES.size():
+			if cooldowns[j]>0:cooldowns[j]-=1
+			if weapon_cooldowns[j]>0:weapon_cooldowns[j]-=1
+		advance_initiative()
+		if last_final_hp.is_empty():last_final_hp=hp.duplicate()
+		return true
 	var e:Dictionary=enemy_data(battle)
 	var alive:Array=alive_heroes()
 	last_casts.clear()
@@ -1228,6 +1371,8 @@ func take_action(i:int,kind:int)->bool:
 	var armor:int=maxi(0,int(e.armor)-corrosion-status("vulnerable")-(tree_bonus(i,"penetration") if status("vulnerable")>0 else 0))
 	if e.pattern=="guard" and round_no%3==0:armor+=10
 	if initiative_mode and frontier_active() and not enemy_guard(foe_target) and has_enemy_guard() and not (kind==1 and tree_bonus(i,"pierce_guard")>0):armor+=3
+	if initiative_mode and foe_combat_buffs.get(foe_target if frontier_active() else 0,{}).has("fortify") and status("vulnerable")<=0:armor+=8
+	if initiative_mode and hero_effects(i).has("chill"):d=roundi(d*.88)
 	var dmg:int=rank_damage(i,kind,maxi(1,d-armor)+bonus)
 	# The AI preview uses expected critical damage without touching the actual RNG.
 	if simulation:
@@ -1284,6 +1429,9 @@ var last_damage:int=0
 var last_hit:int=0
 
 func reset_combat():
+	hero_combat_effects.clear()
+	foe_combat_buffs.clear()
+	foe_target=0
 	legendary_rounds.resize(HEROES.size());legendary_rounds.fill(-1)
 	initiative_order.clear()
 	initiative_index=0

@@ -22,6 +22,7 @@ const Loot=preload("res://scripts/loot_data.gd")
 const Dungeon=preload("res://scripts/dungeon_data.gd")
 const ITEM_ART:Texture2D=preload("res://assets/loot/items.png")
 const DUN_ENEMY_ART:Texture2D=preload("res://assets/loot/dungeon_enemies.png")
+const ROLE_ART:Texture2D=preload("res://assets/combat/roles.png")
 const DUN_HEIGHTS=[55,43,60,70,42,58,65,68,55,61,64,74]
 const SAVE="user://embervale-v1.json" # compatibility: historical first slot
 
@@ -300,6 +301,7 @@ func _process(dt):
 		is_walking=false
 		if arena_id!=state.battle:
 			arena_id=state.battle
+			print("EMBER_BATTLE_READY")
 			selected_fighter=-1
 			modal=""
 			flash=0
@@ -973,8 +975,47 @@ func arena_hero_pos(hero:int)->Vector2:
 
 func arena_foe_pos(target:int,count:int)->Vector2:
 	if count<=0:return Vector2(982,321)
+	if count>=4:
+		return Vector2(731+target%2*256.5+57,125+floori(target/2.0)*140+72)
 	var w:float=513.0/count-7
 	return Vector2(731+target*(513.0/count)+w/2,242)
+
+func role_for_foe(f:Dictionary)->String:
+	return f.get("role",{"guard":"defender","heal":"support","control":"controller","assassin":"assassin","flank":"assassin","buff":"support","hex":"controller"}.get(f.get("pattern",""),"brute"))
+
+func role_name(role:String)->String:
+	return {"controller":"Kontroler","support":"Wsparcie","defender":"Obrońca","assassin":"Zabójca","brute":"Szturm","boss":"Boss"}.get(role,"Wróg")
+
+func role_color(role:String)->Color:
+	return Color({"controller":"b8a5f2","support":"a3efbf","defender":"f4d18c","assassin":"f6a0ad","brute":"d8c6ae","boss":"ef976c"}.get(role,"d8c6ae"))
+
+func draw_role_foe(f:Dictionary,p:Vector2,scale_factor:float,flip:float=-1.0):
+	var role:String=role_for_foe(f)
+	var index:int=["controller","support","defender","assassin"].find(role)
+	if index<0:
+		unit(p,int(f.art),0,true,scale_factor,flip)
+		return
+	shadow(p,28*scale_factor)
+	var tint:Color=Color.WHITE if state.region<4 else Color("#edd2c2") if state.region==4 else Color("#bac0ed")
+	art(ROLE_ART,index+(4 if state.region>=3 else 0),p,1.55*scale_factor,flip,tint)
+
+func effect_text(effects:Dictionary,limit:int=3)->String:
+	var short={"guard":"Blok","chill":"Mróz","mark":"Znak","burn":"Żar","bleed":"Krew","poison":"Trucizna","vulnerable":"Podatn.","shield":"Tarcza","slow":"Wolny","renew":"Odnowa","rally":"Hymn","fortify":"Fort.","ward":"Osłona","enrage":"Furia","focus":"Skup."}
+	var out:Array=[]
+	for key in effects:
+		var value=effects[key]
+		var rounds:int=int(value[0]) if value is Array and not value.is_empty() else int(value.get("duration",value.get("rounds",1))) if value is Dictionary else int(value) if typeof(value) in [TYPE_INT,TYPE_FLOAT,TYPE_BOOL] else 1
+		if rounds<=0:continue
+		out.append(str(short.get(key,key))+" "+str(rounds))
+	if out.size()>limit:return " · ".join(out.slice(0,limit))+" +"+str(out.size()-limit)
+	return " · ".join(out)
+
+func fitted(s:String,r:Rect2,size:int=18,c:Color=PAPER):
+	while size>10 and font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:size-=1
+	if font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:
+		while not s.is_empty() and font.get_string_size(s+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:s=s.left(-1)
+		s+="…"
+	centered(s,r,size,c)
 
 func arena_value(before:int,mid:int,after:int)->int:
 	if arena_anim.is_empty():return after
@@ -999,7 +1040,11 @@ func draw_actor_fx(group:bool,count:int):
 	var style:String=a.style
 	var color:Color=FX.color_for(style)
 	var t:float=arena_time+(.45 if a.get("enemy_only",false) else 0.0)
-	if not a.get("enemy_only",false):
+	if a.kind==3 and not a.get("enemy_only",false):
+		FX.aura(self,origin,"shield",clampf(t/.7,0,1))
+		if t>=.16 and t<.65:
+			centered("BLOK",Rect2(origin+Vector2(-58,-62),Vector2(116,28)),22,Color("#ffe0a2"))
+	elif not a.get("enemy_only",false):
 		if t<.24:
 			FX.glow(self,origin,22,color,FX.smoothstep01(t/.24))
 			FX.aura(self,origin,style,clampf(t/.24,0,1))
@@ -1042,6 +1087,11 @@ func draw_actor_fx(group:bool,count:int):
 				FX.projectile(self,enemy_origin,targets[0],counter_style,progress)
 		elif a.counter_healed>=0:
 			FX.aura(self,arena_foe_pos(a.counter_healed,count),"heal",progress)
+		elif counter_style=="fortify":
+			FX.aura(self,enemy_origin,"shield",progress)
+		elif counter_style=="hymn":
+			for j in count:
+				if j!=a.counter_foe and a.after_foes[j]>0:FX.aura(self,arena_foe_pos(j,count),"hymn",progress)
 	if t>=1.04 and t<1.30:
 		var p:float=(t-1.04)/.26
 		for hero in a.counter_damage:
@@ -1078,8 +1128,10 @@ func draw_arena():
 	txt(Tactics.DIFFICULTIES[state.difficulty].name+" • Runda "+str(state.turn+1),Vector2(34,75),19)
 	button("battle_auto",Rect2(310,23,200,57),"AUTO: WŁ." if state.auto_battle else "AUTO: WYŁ.",state.battle>=0,true)
 	button("battle_speed",Rect2(525,23,165,57),"Tempo ×2" if state.battle_fast else "Tempo ×1",state.battle>=0)
-	heading_center((arena_anim.group_name if animating else state.group_data().name) if group else e.name,Rect2(710,12,545,45),24,GOLD)
-	centered((e.name+" • " if group else "")+"%d / %d HP"%[display_hp,e.hp],Rect2(730,57,515,30),18)
+	fitted((arena_anim.group_name if animating else state.group_data().name) if group else e.name,Rect2(710,12,545,45),24,GOLD)
+	var current_phase:int=int(arena_anim.get("boss_phase",0)) if animating else state.foe_phase(chosen_target if group else 0)
+	var phase_text:String=" • FAZA "+str(current_phase)+"/3" if current_phase>0 else ""
+	fitted((e.name+" • " if group else "")+"%d / %d HP"%[display_hp,e.hp]+phase_text,Rect2(730,57,515,30),18,GOLD if current_phase>0 else PAPER)
 	hpbar(Vector2(731,91),510,float(display_hp)/e.hp,Color("#de736e"))
 	box(Rect2(27,128,672,420),Color("#1d1b25e8"),GOLD,22)
 	var current:int=state.current_unit()
@@ -1089,10 +1141,11 @@ func draw_arena():
 	heading(heading_text,Vector2(48,160),20,GOLD)
 	if state.initiative_mode and state.battle>=0:
 		var upcoming:Array=[]
-		for j in range(state.initiative_index,mini(state.initiative_index+5,state.initiative_order.size())):
+		for j in range(state.initiative_index,mini(state.initiative_index+6,state.initiative_order.size())):
 			var id:int=state.initiative_order[j]
 			if state.unit_alive(id):upcoming.append((Campaign.HEROES[id].name if id<state.ENEMY_UNIT_OFFSET else "Wróg "+str(id-state.ENEMY_UNIT_OFFSET+1))+" "+str(state.unit_speed(id)))
-		txt("SPD: "+" → ".join(upcoming),Vector2(48,184),13)
+		var unseen:int=maxi(0,state.initiative_order.size()-state.initiative_index-6)
+		fitted("SPD: "+" → ".join(upcoming)+(" +%d"%unseen if unseen>0 else ""),Rect2(45,161,638,31),13)
 	else:txt("Front przyjmuje ciosy • wybierz zdolność i cel",Vector2(48,184),14)
 	for j in state.party.size():
 		var i:int=state.party[j]
@@ -1113,7 +1166,8 @@ func draw_arena():
 		txt("OBR "+str(state.defense(i))+"  SPD "+str(state.hero_speed(i)),Vector2(x+79,y+76),12)
 		hpbar(Vector2(x+12,y+108),180,float(display_hero_hp)/state.max_hp(i))
 		centered("%d / %d HP"%[display_hero_hp,state.max_hp(i)],Rect2(x+10,y+116,184,22),13)
-		centered("Poległ" if display_hero_hp<=0 else "ATAKUJE" if animating and picked else "Odpoczywa" if not active else "WYBRANY" if picked else "Gotowy",Rect2(x+10,y+134,184,21),13,GOLD if active else Color("#b09da9"))
+		var hero_status:String=effect_text(state.hero_effects(i),2) if state.battle>=0 and state.initiative_mode else ""
+		fitted("Poległ" if display_hero_hp<=0 else hero_status if not hero_status.is_empty() else "ATAKUJE" if animating and picked else "Odpoczywa" if not active else "WYBRANY" if picked else "Gotowy",Rect2(x+10,y+134,184,21),13,GOLD if active else Color("#b09da9"))
 		if active and can_input:buttons.append({"id":"fighter:"+str(i),"rect":Rect2(x,y,204,158)})
 	var enemy_pos:Vector2=Vector2(982,396)
 	var foe_count:int=arena_anim.foes.size() if animating and group else state.foe_hp.size() if group else 0
@@ -1121,47 +1175,93 @@ func draw_arena():
 		var count:int=foe_count
 		for n in count:
 			var f:Dictionary=arena_anim.foes[n] if animating else state.group_foe(n)
-			var x:float=731+n*(513.0/count)
-			var w:float=513.0/count-7
+			var compact:bool=count>=4
+			var x:float=731+(n%2 if compact else n)*(256.5 if compact else 513.0/count)
+			var y:float=125+floori(n/2.0)*140 if compact else 125.0
+			var w:float=249.5 if compact else 513.0/count-7
+			var h:float=134.0 if compact else 278.0
 			var shown:int=shown_foe_hp(n)
 			var alive:bool=shown>0
 			var selected:bool=n==chosen_target and alive
-			box(Rect2(x,125,w,278),Color("#503334") if selected else Color("#29252f"),GOLD if selected else Color("#796661"),16)
-			var center_p:Vector2=Vector2(x+w/2,305)
+			var role:String=role_for_foe(f)
+			var role_label:String=role_name(role)
+			box(Rect2(x,y,w,h),Color("#503334") if selected else Color("#29252f"),GOLD if selected else role_color(role).darkened(.35),16)
+			var center_p:Vector2=Vector2(x+57,y+110) if compact else Vector2(x+w/2,305)
 			var recoil:float=0.0
 			if animating and n==chosen_target and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*8
 			if animating and n==arena_anim.counter_foe and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*23
-			unit(center_p+Vector2(recoil,0),f.art,0,true,1.10,-1.0)
-			if not alive:draw_rect(Rect2(x,125,w,278),Color(0,0,0,.62))
-			centered(str(n+1)+" • "+("CEL" if selected else "ŻYJE" if alive else "POKONANY")+(" / SPD "+str(state.foe_speed(n)) if state.initiative_mode and state.battle>=0 and alive else ""),Rect2(x+2,130,w-4,38),12,GOLD)
-			if state.initiative_mode and state.battle>=0 and alive:
-				centered("STRAŻ • BLOKUJE WRĘCZ" if state.enemy_guard(n) else "ZA STRAŻĄ" if state.has_enemy_guard() else "ODSŁONIĘTY",Rect2(x+3,164,w-6,25),11,GOLD if state.enemy_guard(n) else PAPER)
-			wrapped(f.name,Vector2(x+8,327),int(w-16),13)
-			hpbar(Vector2(x+9,363),w-18,float(shown)/f.hp,Color("#de736e"))
-			centered("%d/%d HP"%[shown,f.hp],Rect2(x+2,373,w-4,25),14)
-			if alive and can_input:buttons.append({"id":"foe:"+str(n),"rect":Rect2(x,125,w,278)})
+			draw_role_foe(f,center_p+Vector2(recoil,0),.74 if compact else 1.10,-1.0)
+			if not alive:draw_rect(Rect2(x,y,w,h),Color(0,0,0,.62))
+			var speed:String=" / SPD "+str(state.foe_speed(n)) if state.initiative_mode and state.battle>=0 and alive else ""
+			var title:String=str(n+1)+" • "+("CEL" if selected else "ŻYJE" if alive else "POKONANY")+speed
+			var summary:String=effect_text(state.foe_effect_summary(n),2) if state.battle>=0 and alive and state.initiative_mode else ""
+			var phase:int=state.foe_phase(n) if state.battle>=0 and alive and state.initiative_mode else 0
+			if phase>0:role_label+=" • Faza "+str(phase)
+			var protection:String="STRAŻ" if state.battle>=0 and state.enemy_guard(n) else "ZA STRAŻĄ" if state.battle>=0 and state.has_enemy_guard() else ""
+			if compact:
+				fitted(title,Rect2(x+2,y+2,w-4,23),12,GOLD)
+				fitted(role_label,Rect2(x+105,y+25,w-110,24),13,role_color(role))
+				fitted(f.name,Rect2(x+102,y+49,w-110,22),13,PAPER)
+				fitted(summary if not summary.is_empty() else protection,Rect2(x+102,y+72,w-110,21),11)
+				hpbar(Vector2(x+107,y+97),w-118,float(shown)/f.hp,Color("#de736e"))
+				fitted("%d/%d HP"%[shown,f.hp],Rect2(x+102,y+106,w-110,23),13)
+			else:
+				fitted(title,Rect2(x+2,130,w-4,28),12,GOLD)
+				fitted(role_label,Rect2(x+3,159,w-6,23),13,role_color(role))
+				fitted(summary if not summary.is_empty() else protection,Rect2(x+3,183,w-6,19),11)
+				wrapped(f.name,Vector2(x+8,327),int(w-16),13)
+				hpbar(Vector2(x+9,363),w-18,float(shown)/f.hp,Color("#de736e"))
+				fitted("%d/%d HP"%[shown,f.hp],Rect2(x+2,373,w-4,25),14)
+			if alive and can_input:buttons.append({"id":"foe:"+str(n),"rect":Rect2(x,y,w,h)})
 			if n==chosen_target:enemy_pos=center_p+Vector2(0,25)
+
 	else:
 		shadow(enemy_pos,100)
+		if not animating and state.battle>=0:
+			var role:String=state.foe_role(0)
+			fitted(role_name(role)+(" • faza "+str(current_phase) if current_phase>0 else ""),Rect2(752,113,480,32),18,role_color(role))
 		var bob:float=roundf(sin(clock*2)*4)
 		var recoil:float=0
 		if animating and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*14
 		if animating and arena_anim.counter and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*18
 		var art_pos:Vector2=enemy_pos+Vector2(recoil,0)
+		if current_phase>0:
+			FX.glow(self,art_pos-Vector2(0,50),95,Color("#f1a86c") if current_phase==1 else Color("#f07776") if current_phase==2 else Color("#cd82ff"),.55+.18*sin(clock*4))
+			for j in current_phase:draw_arc(art_pos-Vector2(0,49),70+j*16,-PI,0,32,Color("#dca276"),2,true)
 		if Dungeon.is_battle(display_battle):
 			art(DUN_ENEMY_ART,Dungeon.art_index(Dungeon.from_battle(display_battle)),art_pos+Vector2(0,bob),3.7,-1.0)
 		else:
 			unit(art_pos,display_battle,bob,true,2.4,-1.0)
 	var label:String=arena_anim.intent if animating else state.enemy_intent()
+	var detail:String=""
+	var next_enemy_waiting:bool=true
+	if not animating and state.battle>=0 and state.initiative_mode:
+		var upcoming_foe:int=-1
+		for turn_id in range(state.initiative_index,state.initiative_order.size()):
+			var unit_id:int=state.initiative_order[turn_id]
+			if unit_id>=state.ENEMY_UNIT_OFFSET and state.unit_alive(unit_id):
+				upcoming_foe=unit_id-state.ENEMY_UNIT_OFFSET;break
+		next_enemy_waiting=upcoming_foe>=0
+		if not next_enemy_waiting:
+			label="Przed następną rundą statusy i inicjatywa zostaną przeliczone."
+		else:
+			var plan:Dictionary=state.foe_intent(upcoming_foe)
+			if not plan.is_empty():
+				label=str(plan.label)
+				if int(plan.get("target",-1))>=0:label+=" • cel: "+Campaign.HEROES[int(plan.target)].name
+				elif plan.kind=="area":label+=" • cała drużyna"
+				elif plan.kind=="heal" and int(plan.ally_target)>=0 and group:label+=" • wróg "+str(int(plan.ally_target)+1)
+				detail=str(plan.detail)
 	box(Rect2(725,414,527,134),Color("#382a34f2"),Color("#b47e71"),19)
-	var phase_label:String="Atak wroga!" if animating and arena_anim.get("enemy_only",false) else "Kontratak!" if animating and arena_anim.counter and arena_time>=.58 else "Akcja bohatera" if animating else ("Tura przeciwnika" if state.enemy_due() else "Wybierz akcję bieżącego bohatera") if state.initiative_mode else "Wróg odpowie za %d akcji"%maxi(1,state.action_budget-state.actions_in_round)
+	var phase_label:String="Atak wroga!" if animating and arena_anim.get("enemy_only",false) else "Kontratak!" if animating and arena_anim.counter and arena_time>=.58 else "Akcja bohatera" if animating else ("Tura przeciwnika" if state.enemy_due() else "Nadchodząca akcja wroga" if next_enemy_waiting else "Ostatnie tury rundy") if state.initiative_mode else "Wróg odpowie za %d akcji"%maxi(1,state.action_budget-state.actions_in_round)
 	centered(phase_label,Rect2(740,423,497,34),20,GOLD)
-	centered(label,Rect2(740,461,497,31),18)
-	var labels:Array=[]
-	var translated={"burn":"Żar","bleed":"Krew","poison":"Trucizna","vulnerable":"Podatność","shield":"Tarcza","slow":"Spowoln.","renew":"Odnowa","rally":"Hymn"}
-	for k in state.statuses:labels.append(translated.get(k,k)+" "+str(state.statuses[k]))
-	centered(" · ".join(labels.slice(0,4)),Rect2(740,498,497,25),14)
-	centered(" · ".join(labels.slice(4)),Rect2(740,520,497,22),14)
+	if detail.is_empty():wrapped(label,Vector2(742,475),492,16,PAPER,21)
+	else:
+		fitted(label,Rect2(740,458,497,30),18,GOLD)
+		wrapped(detail,Vector2(742,500),492,14,PAPER,18)
+	var statuses_text:String=effect_text(state.statuses,4)
+	if not statuses_text.is_empty() and detail.length()<95:fitted(statuses_text,Rect2(740,524,497,22),13)
+
 	draw_actor_fx(group,foe_count)
 	box(Rect2(20,564,1240,216),Color("#231e29"),GOLD,22)
 	centered(arena_anim.label if animating else state.result,Rect2(34,570,1212,34),18,PAPER)
@@ -1172,13 +1272,14 @@ func draw_arena():
 		if not spec.is_empty():txt(spec,Vector2(238,634),15,GOLD)
 		var special:Dictionary=state.weapon_skill(i)
 		var ready:bool=can_input and state.can_act(i)
+		if state.initiative_mode:button("battle_guard",Rect2(1038,606,202,36),"Blok • obrona",ready and state.can_use_action(i,3),true)
 		button("battle_basic",Rect2(38,646,384,74),"Atak podstawowy",ready and state.can_use_action(i,0),true)
 		button("battle_class",Rect2(448,646,384,74),Skills.SKILLS[i].name+(" • "+str(state.cooldowns[i])+" akcji" if state.cooldowns[i]>0 else " • GOTOWA"),ready and state.can_use_action(i,1),true)
 		button("battle_weapon",Rect2(858,646,384,74),"Brak specjalnej broni" if special.is_empty() else special.name+(" • "+str(state.weapon_cooldowns[i])+" akcji" if state.weapon_cooldowns[i]>0 else " • GOTOWA"),ready and state.can_use_action(i,2),true)
 		wrapped(("Wróg osłonięty: wybierz obrońcę lub atak dystansowy." if not state.can_reach(i,0,state.foe_target) else "Dystans • tył +5%" if state.ranged_action(i,0) else "Wręcz • front +8%, tył −15%") if state.initiative_mode else "Podstawowy cios. Ładuje zdolności.",Vector2(49,743),360,14)
 		wrapped(Skills.SKILLS[i].desc,Vector2(461,743),360,14)
 		wrapped("Załóż rzadką broń poza walką." if special.is_empty() else special.desc,Vector2(871,743),360,14)
-	centered("AUTO analizuje legalne akcje i następny ruch." if state.auto_battle else "Każda jednostka ma jedną turę na rundę; kolejność ustala SPD." if state.initiative_mode else "Po każdej akcji zmienia się aktywny bohater.",Rect2(230,600,800,37),14,Color("#b0a7b3"))
+	fitted("AUTO przewiduje legalne tury i zagrożenia." if state.auto_battle else "Blok: −45% następnego ciosu i osłona przed klątwą." if state.initiative_mode else "Po każdej akcji zmienia się aktywny bohater.",Rect2(380,601,650,37),14,Color("#b0a7b3"))
 
 func perform_battle_action(kind:int):
 	if not arena_anim.is_empty() or not state.can_use_action(selected_fighter,kind):return
@@ -1195,13 +1296,15 @@ func perform_battle_action(kind:int):
 	var group_name:String=state.group_data().name if group else e.name
 	var intent:String=state.enemy_intent()
 	var style:String=FX.style(actor,kind,int(state.equipment[actor*3]))
+	var phase:int=state.foe_phase(foe)
 	if not state.take_action(actor,kind):return
+	if kind==3:print("EMBER_GUARD_PASS")
 	arena_anim={"battle":id,"group":group,"group_name":group_name,"foes":foes,"target":foe,"actor":actor,"enemy":e,"style":style,"kind":kind,
 		"before_hp":before_hp,"action_hp":state.last_action_hp.duplicate(),"after_hp":state.last_final_hp.duplicate() if not state.last_final_hp.is_empty() else state.hp.duplicate(),
 		"before_foes":before_foes,"action_foes":state.last_foe_after_action.duplicate() if group else [state.last_single_after_action],
 		"after_foes":state.foe_hp.duplicate() if group else [state.enemy_hp],"counter":state.last_counter,"counter_foe":state.counter_foe_id,"counter_pattern":state.counter_pattern,
 		"counter_damage":state.counter_damage.duplicate(),"counter_healed":state.counter_healed_foe,"damage":state.last_damage,"critical":state.last_critical,
-		"label":state.result,"intent":intent,"duration":1.30 if state.last_counter else .76}
+		"label":state.result,"intent":intent,"boss_phase":phase,"duration":1.30 if state.last_counter else .76}
 	arena_time=0
 	if state.battle>=0:
 		selected_fighter=state.current_unit() if state.initiative_mode and not state.enemy_due() else -1
@@ -1224,13 +1327,19 @@ func perform_enemy_animation():
 	var e:Dictionary=state.enemy_data(id)
 	var group_name:String=state.group_data().name if group else e.name
 	var intent:String=state.enemy_intent()
+	var acting_foe:int=state.current_unit()-state.ENEMY_UNIT_OFFSET
+	var forecast:Dictionary=state.foe_intent(acting_foe)
+	var phase:int=state.foe_phase(target_id)
+	var boss_style:String= "copper" if state.region==4 else "eclipse" if state.region==5 else ""
+	var acting_boss:bool=state.foe_phase(acting_foe)>0
 	if not state.take_enemy_turn():return
+	var animation_style:String={"heal":"heal","buff":"hymn","defend":"fortify","assassinate":"assassin","control":"ice" if state.region in [1,5] else "mark"}.get(forecast.get("kind",""),boss_style if acting_boss and not boss_style.is_empty() else state.counter_pattern)
 	arena_anim={"battle":id,"group":group,"group_name":group_name,"foes":foes,"target":target_id,"actor":-1,"enemy":e,
 		"style":state.counter_pattern,"kind":0,"before_hp":before_hp,"action_hp":before_hp.duplicate(),
 		"after_hp":state.last_final_hp.duplicate() if not state.last_final_hp.is_empty() else state.hp.duplicate(),
 		"before_foes":before_foes,"action_foes":before_foes.duplicate(),"after_foes":state.foe_hp.duplicate() if group else [state.enemy_hp],
-		"counter":true,"counter_foe":state.counter_foe_id,"counter_pattern":state.counter_pattern,"counter_damage":state.counter_damage.duplicate(),
-		"counter_healed":state.counter_healed_foe,"damage":state.last_damage,"critical":false,"label":state.result,"intent":intent,"duration":.86,"enemy_only":true}
+		"counter":true,"counter_foe":state.counter_foe_id,"counter_pattern":animation_style,"counter_damage":state.counter_damage.duplicate(),
+		"counter_healed":state.counter_healed_foe,"damage":state.last_damage,"critical":false,"label":state.result,"intent":intent,"boss_phase":phase,"duration":.86,"enemy_only":true}
 	arena_time=0
 	if state.battle<0:save_game()
 
@@ -1249,6 +1358,7 @@ func finish_battle_animation():
 	target=state.position
 	center_camera()
 	modal="battle_result"
+	if state.result.begins_with("Zwycięstwo"):print("EMBER_BATTLE_WON")
 	save_game()
 
 func _draw():
@@ -1354,15 +1464,16 @@ func _draw():
 					add_label(d.name,Rect2(p+Vector2(-100,14),Vector2(200,24)),Color("#342a32"),GOLD,12,true)
 				if state.battle<0:buttons.append({"id":"poi:"+str(i),"rect":Rect2(p+Vector2(-54,-134),Vector2(108,150))})
 			"frontier_enemy":
-				var g:Dictionary=Frontier.group(i)
+				var g:Dictionary=Frontier.group(i,state.initiative_mode)
 				var tint:Color=Color("#dca96c") if g.tier>0 else Color.WHITE
 				for j in g.foes.size():
-					unit(p+Vector2((j-1)*34,abs(j-1)*11),g.foes[j].art,0,true,.93,-1.0)
+					var offset:float=j-(g.foes.size()-1)*.5
+					draw_role_foe(g.foes[j],p+Vector2(offset*32,absf(offset)*9),.93,-1.0)
 				var badge:Vector2=p-Vector2(0,103)
 				medallion(badge,16,g.tier>0)
 				centered("★" if g.tier>0 else str(g.foes.size()),Rect2(badge-Vector2(13,13),Vector2(26,26)),18,tint)
 				add_label(g.name,Rect2(p+Vector2(-115,14),Vector2(230,25)),Color("#482931"),tint,14,true)
-				if state.battle<0:buttons.append({"id":"frontier_enemy:"+str(i),"rect":Rect2(p+Vector2(-70,-125),Vector2(140,142))})
+				if state.battle<0:buttons.append({"id":"frontier_enemy:"+str(i),"rect":Rect2(p+Vector2(-85,-125),Vector2(170,142))})
 			"frontier_site":
 				var d:Dictionary=Frontier.site(i)
 				art(MARSH if state.region==3 else LANDMARK_ART,d.art,p,1.58)
@@ -2341,7 +2452,7 @@ func draw_modal():
 						draw_rect(Rect2(atlas_p(p),Vector2.ONE*cell),tint)
 				# Starter content extends to x/y=59: include it where it falls into neighbouring sectors.
 				for i in Frontier.near_ids(state.region,atlas_origin()+Vector2(25,25),29):
-					var g:Dictionary=Frontier.group(i)
+					var g:Dictionary=Frontier.group(i,state.initiative_mode)
 					var gp:Vector2=Campaign.point(g.pos)
 					if atlas_contains(gp) and state.is_explored(state.region,gp) and not state.frontier_defeated.has(i) and frontier_group_visible(i):draw_circle(atlas_p(gp),5 if g.tier>0 else 4,Color("#e18a79"))
 					var d:Dictionary=Frontier.site(i)
@@ -2732,7 +2843,7 @@ func draw_modal():
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 2.2.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel, atak lub blok; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 2.3.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("prologue_replay",Rect2(234,535,300,42),"Obejrzyj prolog")
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
@@ -2819,6 +2930,7 @@ func action(id:String):
 		elif id=="battle_basic":perform_battle_action(0)
 		elif id=="battle_class":perform_battle_action(1)
 		elif id=="battle_weapon":perform_battle_action(2)
+		elif id=="battle_guard":perform_battle_action(3)
 		return
 	if id in ["npc","home","guide","map","tasks"] or id.begins_with("poi:") or id.begins_with("villager:") or id.begins_with("gate:") or id.begins_with("travel:"):
 		approaching_frontier=-1

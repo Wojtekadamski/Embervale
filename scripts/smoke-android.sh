@@ -124,6 +124,32 @@ wait_marker EMBER_SAVE_SLOT_1
 adb shell pidof "$PKG"
 sleep 2
 adb exec-out screencap -p > screenshots/resumed-slot-android.png
+# Enter the first real combat by navigating through the region atlas. Use guard
+# through Android input, then let AUTO finish without injecting game state.
+tap_game 1178 292
+sleep 2
+tap_game 880 131
+sleep 2
+tap_game 322 277
+for attempt in $(seq 1 25); do
+  sleep 1
+  adb logcat -d > screenshots/logcat.txt
+  if grep -q EMBER_BATTLE_READY screenshots/logcat.txt; then break; fi
+done
+grep -q EMBER_BATTLE_READY screenshots/logcat.txt
+sleep 2
+adb exec-out screencap -p > screenshots/combat-android.png
+tap_game 1138 622
+wait_marker EMBER_GUARD_PASS
+sleep 2
+tap_game 410 51
+for attempt in $(seq 1 45); do
+  sleep 1
+  adb logcat -d > screenshots/logcat.txt
+  if grep -q EMBER_BATTLE_WON screenshots/logcat.txt; then break; fi
+done
+grep -q EMBER_BATTLE_WON screenshots/logcat.txt
+adb exec-out screencap -p > screenshots/combat-result-android.png
 # Check Godot script failures in the runtime log; test the actual packaged app, not only its editor project.
 if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION.*Godot|Failed to load script' screenshots/logcat.txt; then exit 1; fi
 echo EMBER_ANDROID_PASS

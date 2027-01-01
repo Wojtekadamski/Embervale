@@ -56,6 +56,15 @@ func _initialize():
 		for i in range(16):
 			var cell=img.get_region(Rect2i(i%4*60,floori(i/4.0)*30,60,30))
 			check(cell.get_pixel(30,15).a>.99 and cell.get_pixel(0,0).a==0.0,"marsh diamond "+str(i))
+	var roles=load("res://assets/combat/roles.png") as Texture2D
+	check(roles!=null and roles.get_size()==Vector2(384,192),"8 combat role sprites")
+	if roles!=null:
+		var img:Image=roles.get_image()
+		for i in range(8):
+			var cell=img.get_region(Rect2i(i%4*96,floori(i/4.0)*96,96,96))
+			var bounds:Rect2i=cell.get_used_rect()
+			check(bounds.size.x>=30 and bounds.size.y>=45,"role sprite populated "+str(i))
+			check(bounds.end.y>=94 and bounds.position.x>0 and bounds.end.x<96,"role sprite bottom anchor and padding "+str(i))
 	var title_font=load("res://assets/fonts/Cinzel.ttf") as Font
 	check(title_font!=null,"Cinzel heading font loaded")
 	if title_font!=null:

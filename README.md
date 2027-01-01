@@ -2,6 +2,15 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 2.3.0-alpha — Sztuka bitwy
+
+- **Większe grupy:** oddziały zewnętrznych sektorów (elity i minibossowie) mogą mieć czterech przeciwników. Cztery odrębne cele w układzie 2×2, z HP, rolą, inicjatywą, osłoną i statusami. Każdy żywy wróg ma własną turę na rundę. Stabilne identyfikatory dawnych spotkań i map.
+- **Role:** kontroler nakłada mróz (−12 SPD, −12% obrażeń) lub znamię (+12% otrzymywanych obrażeń, gdy działa); wsparcie leczy rannych i wzmacnia oddział; obrońcy blokują wręcz i mogą wzmocnić pancerz (+8); zabójca atakuje najsłabszą tylną linię. Trucizna ogranicza leczenie przeciwnika, Podatność neutralizuje dodatkowy pancerz. Osiem nowych oryginalnych sprite'ów (cztery role, dwa warianty krain).
+- **Blok:** dodatkowa legalna akcja każdego bohatera; zmniejsza następny otrzymany cios o 45% i chroni przed nową klątwą, do własnej następnej tury. Zużywa normalną inicjatywę i ładuje umiejętności.
+- **Bossowie:** trzy fazy przy progach 66% i 33% HP. Sześć regionalnych profili (rozdarcia, zamiecie, pożogi, topiel, miedziana skorupa, zaćmienie), różne sekwencje ataków, wzmocnienie lub wysysanie HP. Zawczasu widać zapowiedź akcji, cel i podpowiedź o przeciwdziałaniu. Aura fazy, animacje osłony, leczenia i wzmocnienia towarzyszą rzeczywistym zmianom statystyk.
+- **AUTO:** ocenia te same legalne akcje co ręczna walka, przewiduje tury przeciwników, priorytetowo usuwa groźne role, dobiera leczenie, blok i statusy. Ograniczony budżet do 72 symulacji na decyzję, bez zmieniania rzeczywistych danych ani RNG podczas preview. Nie gwarantuje matematycznie optymalnego rozwiązania.
+- Zachowany format zapisu v18; nowe efekty walki są wyłącznie chwilowe. Testy obejmują wszystkie trudności, pełne kampanie, prawdziwe walki oddziałów, fazy, statusy, izolację AUTO, obsługę dotyku i przejście rzeczywistej walki w emulatorze Androida.
+
 ## 2.2.0-alpha — Przysięgi i pamięć
 
 - **Prolog:** cztery oryginalne, animowane kadry pixel art opisujące Koronę, noc zdrady, zatopioną stolicę oraz powrót Aldena, Liory i Miry. Łagodne zbliżenia i stopniowe przejścia, czytelne polskie napisy, pauza/wznowienie, wstecz/dalej i pominięcie. Po prologu pozostaje dotychczasowe wprowadzenie do sterowania. Pomoc → Obejrzyj prolog umożliwia powtórkę bez resetowania kampanii.

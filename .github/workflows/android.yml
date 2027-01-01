@@ -68,6 +68,12 @@ jobs:
           grep -q EMBER_NARRATIVE_UI_PASS /tmp/narrative-ui.log
           godot --headless --script tests/ai_test.gd | tee /tmp/ai.log
           grep -q 'EMBER_AI: .*0 failed' /tmp/ai.log
+          godot --headless --script tests/advanced_ai_test.gd | tee /tmp/advanced-ai.log
+          grep -q 'EMBER_ADVANCED_AI: .*0 failed' /tmp/advanced-ai.log
+          godot --headless --script tests/advanced_combat_test.gd | tee /tmp/advanced-combat.log
+          grep -q 'EMBER_ADVANCED_COMBAT: .*0 failed' /tmp/advanced-combat.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/advanced_combat_ui.gd | tee /tmp/advanced-combat-ui.log
+          grep -q EMBER_ADV_COMBAT_UI_PASS /tmp/advanced-combat-ui.log
           godot --headless --script tests/initiative_test.gd | tee /tmp/initiative.log
           grep -q 'EMBER_INITIATIVE: .*0 failed' /tmp/initiative.log
           godot --headless --script tests/settlement_test.gd | tee /tmp/settlement.log
@@ -104,6 +110,10 @@ jobs:
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Exploration.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/exploration_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Prologue.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/prologue_slots_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Narrative.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/narrative_ui.gd
+          XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Combat.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/advanced_combat_ui.gd
+          test -s "$RUNNER_TEMP/Embervale-four-enemy-arena.png"
+          test -s "$RUNNER_TEMP/Embervale-defending-hero.png"
+          test -s "$RUNNER_TEMP/Embervale-boss-phase-three.png"
           test -s "$RUNNER_TEMP/Embervale-prologue-1.png"
           test -s "$RUNNER_TEMP/Embervale-save-slots.png"
           test -s "$RUNNER_TEMP/Embervale-act-v-choice.png"
@@ -293,4 +303,4 @@ jobs:
             echo "Release already exists; refusing to overwrite published assets."
             exit 1
           fi
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, six realms, two new post-campaign kingdoms, six lower dungeon floors, rune keys, hidden riddles and encounters, six acts, four new endings, companion quests, faction reputations, illustrated prologue and three independent save slots, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, 200x200 worlds, streamed chunks and fog, expanded dungeons, multi-enemy frontier groups, tactical AUTO, attack animations, SPD initiative, four active heroes, settlement formation, fast travel, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, six boss phase profiles, four-unit squads, guard, control/support roles, improved bounded AUTO, six realms, two new post-campaign kingdoms, six lower dungeon floors, rune keys, hidden riddles and encounters, six acts, four new endings, companion quests, faction reputations, illustrated prologue and three independent save slots, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, 200x200 worlds, streamed chunks and fog, expanded dungeons, multi-enemy frontier groups, tactical AUTO, attack animations, SPD initiative, four active heroes, settlement formation, fast travel, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256

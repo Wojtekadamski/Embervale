@@ -5,6 +5,7 @@ static func smoothstep01(t:float)->float:
 	return t*t*(3.0-2.0*t)
 
 static func style(hero:int,kind:int,weapon:int)->String:
+	if kind==3:return "shield"
 	if kind==2:
 		return {1:"arrow",2:"fire",3:"shadow",4:"ice",5:"drain"}.get(weapon,"slash")
 	if kind==1:
@@ -13,9 +14,9 @@ static func style(hero:int,kind:int,weapon:int)->String:
 	return ["slash","arrow","light","fire","slash","slash","root","shadow","poison","hymn"][hero]
 
 static func color_for(kind:String)->Color:
-	return Color({"slash":"ffe0a2","arrow":"cae8a4","light":"a9eedb","fire":"ff9750","bleed":"f46e7a","shield":"ffdaa0","heal":"97f2c8","root":"a4de83","shadow":"b8a5f2","poison":"b8d969","hymn":"e5b3e8","ice":"8de5fa","drain":"f0aa76","wave":"ff9f91","tide":"8fe1de","blizzard":"9edbff","inferno":"ff8245","flank":"e9c28d","guard":"edcf9f"}.get(kind,"f2bd84"))
+	return Color({"slash":"ffe0a2","arrow":"cae8a4","light":"a9eedb","fire":"ff9750","bleed":"f46e7a","shield":"ffdaa0","heal":"97f2c8","root":"a4de83","shadow":"b8a5f2","poison":"b8d969","hymn":"e5b3e8","ice":"8de5fa","drain":"f0aa76","wave":"ff9f91","tide":"8fe1de","blizzard":"9edbff","inferno":"ff8245","flank":"e9c28d","guard":"edcf9f","controller":"b8a4ff","hex":"b69cf0","chill":"8de5fa","mark":"f29dba","assassin":"e284a0","support":"a5e8b3","buff":"a5e8b3","fortify":"f5d894","focus":"f5cc8d","enrage":"ff8265","copper":"d99a63","eclipse":"b5a0ff"}.get(kind,"f2bd84"))
 
-static func melee(kind:String)->bool:return kind in ["slash","bleed","shadow","drain"]
+static func melee(kind:String)->bool:return kind in ["slash","bleed","shadow","drain","assassin"]
 
 static func glow(node:CanvasItem,p:Vector2,r:float,c:Color,a:float):
 	if a<=0:return
@@ -47,7 +48,7 @@ static func projectile(node:CanvasItem,origin:Vector2,target:Vector2,kind:String
 	var f:float=smoothstep01(t)
 	var p:Vector2=origin.lerp(target,f)+Vector2(0,-sin(f*PI)*46)
 	var dir:Vector2=(target-origin).normalized()
-	if kind in ["arrow","flank"]:
+	if kind in ["arrow","flank","assassin"]:
 		node.draw_line(p-dir*41,p,Color("#d4c2a8"),4,true)
 		var points=PackedVector2Array([p+dir*11,p-dir*6+dir.orthogonal()*6,p-dir*6-dir.orthogonal()*6])
 		node.draw_colored_polygon(points,c)
@@ -61,6 +62,8 @@ static func projectile(node:CanvasItem,origin:Vector2,target:Vector2,kind:String
 		elif kind=="fire" or kind=="inferno":
 			for j in 4:
 				node.draw_rect(Rect2(p-Vector2(4+j*5,sin(f*9+j)*8),Vector2(5,5)),Color("#ffd27c"))
+		elif kind in ["copper","eclipse"]:
+			for j in 6:node.draw_line(p,p+Vector2.from_angle(j*TAU/6+f*3)*22,Color(c,.85),2,true)
 		elif kind=="poison":
 			for j in 5:node.draw_circle(p+Vector2.from_angle(j*TAU/5+f*4)*17,3,Color(c,.7))
 
@@ -74,10 +77,10 @@ static func aura(node:CanvasItem,p:Vector2,kind:String,t:float):
 			var q:Vector2=p+Vector2.from_angle(j*TAU/4)*24+Vector2(0,-20*t)
 			node.draw_line(q-Vector2(5,0),q+Vector2(5,0),Color(c,a),3,true)
 			node.draw_line(q-Vector2(0,5),q+Vector2(0,5),Color(c,a),3,true)
-	elif kind=="shield":
+	elif kind in ["shield","guard","fortify"]:
 		var poly=PackedVector2Array([p+Vector2(0,-31),p+Vector2(24,-20),p+Vector2(19,13),p+Vector2(0,33),p+Vector2(-19,13),p+Vector2(-24,-20),p+Vector2(0,-31)])
 		node.draw_polyline(poly,Color(c,a),4,true)
-	elif kind=="hymn":
+	elif kind in ["hymn","support","buff"]:
 		for j in 3:node.draw_arc(p,18+float(j)*13+t*20,-PI,0,24,Color(c,a),2,true)
 
 static func shockwave(node:CanvasItem,origin:Vector2,targets:Array,kind:String,t:float):
