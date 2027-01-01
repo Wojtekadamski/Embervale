@@ -1,6 +1,7 @@
 extends Node2D
 const Campaign=preload("res://scripts/campaign.gd")
 const Backup=preload("res://scripts/save_backup.gd")
+const Chronicle=preload("res://scripts/chronicle_data.gd")
 const Story=preload("res://scripts/story_data.gd")
 const MARSH:Texture2D=preload("res://assets/story/marsh.png")
 const MARSH_TERRAIN:Texture2D=preload("res://assets/story/terrain.png")
@@ -351,6 +352,21 @@ func radial_button(id:String,p:Vector2,label:String,icon_i:int,active:bool=true,
 func txt(s:String,p:Vector2,size:int=20,c:Color=PAPER):
 	draw_string(font,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,c)
 
+func wrapped(s:String,p:Vector2,width:int,size:int=18,c:Color=PAPER,line_height:int=26):
+	var line:String=""
+	for word in s.split(" "):
+		var next:String=line+" "+word if not line.is_empty() else word
+		if font.get_string_size(next,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>width and not line.is_empty():
+			txt(line,p,size,c)
+			p.y+=line_height
+			line=word
+		else:line=next
+	if not line.is_empty():txt(line,p,size,c)
+
+func tale_pending(site:int)->bool:
+	var i:int=Chronicle.at_site(site)
+	return i>=0 and state.tale_unlocked(i) and state.tale_choices[i]<0
+
 func centered(s:String,r:Rect2,size:int=20,c:Color=PAPER):
 	var w:float=font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
 	txt(s,Vector2(r.position.x+(r.size.x-w)/2,r.position.y+(r.size.y+size*0.7)/2),size,c)
@@ -645,10 +661,11 @@ func _draw():
 				var d:Dictionary=Campaign.DISCOVERIES[i]
 				shadow(p,34)
 				art(MARSH if state.region==3 else LANDMARK_ART,int(d.art),p,1.55)
-				if not state.discovered.has(i):
+				if not state.discovered.has(i) or tale_pending(i):
 					var marker:Vector2=p+Vector2(0,-115+roundf(sin(clock*3)*3))
 					medallion(marker,14,true)
-					icon(11,marker,0.64)
+					if state.discovered.has(i):centered("!",Rect2(marker-Vector2(12,12),Vector2(24,24)),20,GOLD)
+					else:icon(11,marker,0.64)
 					add_label(d.name,Rect2(p+Vector2(-100,14),Vector2(200,24)),Color("#342a32"),GOLD,12,true)
 				if state.battle<0:buttons.append({"id":"poi:"+str(i),"rect":Rect2(p+Vector2(-54,-134),Vector2(108,150))})
 			"torch": torch(p)
@@ -881,7 +898,7 @@ func draw_hud():
 			if not state.gathered.has(i):draw_circle(map_point(Campaign.point(Campaign.RESOURCES[i].pos),center),2.6,GOLD)
 		for i in range(state.region*4,state.region*4+4):
 			if not state.defeated.has(i):draw_circle(map_point(Campaign.point(Campaign.ENEMIES[i].pos),center),3.7,Color("#d87370"))
-			if not state.discovered.has(i):shape(map_point(Campaign.point(Campaign.DISCOVERIES[i].pos),center),Vector2(3.5,3.5),Color("#c8b3ed"))
+			if not state.discovered.has(i) or tale_pending(i):shape(map_point(Campaign.point(Campaign.DISCOVERIES[i].pos),center),Vector2(3.5,3.5),Color("#c8b3ed"))
 		draw_circle(map_point(Campaign.NPC_POS,center),3.0,Color("#e9d291"))
 		if state.region<Dungeon.MAPS.size():shape(map_point(Campaign.point(Dungeon.MAPS[state.region].entry),center),Vector2(5,5),Color("#9a7ce8"))
 		draw_circle(map_point(state.position,center),4.5,Color("#b4ecd1"))
@@ -1262,7 +1279,8 @@ func draw_modal():
 				button("questnpc",Rect2(340,505,485,55),"Przyjmij zadanie" if state.sidequests[state.region]==0 else "Odbierz nagrodę" if state.side_ready(state.region) else "Wróć po wykonaniu",state.sidequests[state.region]==0 or (state.sidequests[state.region]==1 and state.side_ready(state.region)),true)
 			else:
 				button("npc",Rect2(340,505,485,55),"Idź do NPC",state.battle<0,true)
-			button("story",Rect2(213,592,850,48),"Fabuła • "+Story.ACTS[state.region].name,true,true)
+			button("story",Rect2(213,592,420,48),"Fabuła • "+Story.ACTS[state.region].name,true,true)
+			button("tales",Rect2(645,592,418,48),"Opowieści krainy • %d/2"%([state.tale_choices[state.region*2],state.tale_choices[state.region*2+1]].filter(func(n):return n>=0).size()),true,true)
 			txt("Fioletowe punkty na minimapie to odkrycia: dotknij ruin lub obozu.",Vector2(234,667),16,Color("#c8b3ed"))
 		"story":
 			var act:Dictionary=Story.ACTS[state.region]
@@ -1294,6 +1312,51 @@ func draw_modal():
 				if not near:button("npc",Rect2(214,622,194,61),"Idź do NPC",true,true)
 				if state.region==3 and done:heading_center("Zakończenie: "+state.ending(),Rect2(423,588,643,55),19,GOLD)
 				elif state.region==2 and done:centered("Droga do Zatopionego Królestwa jest otwarta.",Rect2(423,588,643,55),18,GOLD)
+		"tales":
+			heading("Opowieści • "+Campaign.REGIONS[state.region].name,Vector2(214,157),26,GOLD)
+			button("journal",Rect2(842,110,132,44),"Kronika")
+			txt("Dwa powiązane wydarzenia. Każda decyzja jest trwała.",Vector2(214,190),17)
+			for j in 2:
+				var i:int=state.region*2+j
+				var t:Dictionary=Chronicle.TALES[i]
+				var d:Dictionary=Campaign.DISCOVERIES[t.site]
+				var y:float=210+j*226
+				box(Rect2(213,y,855,213),Color("#322933"),GOLD,16)
+				art(MARSH if state.region==3 else LANDMARK_ART,d.art,Vector2(302,y+149),1.42)
+				heading(t.title,Vector2(402,y+35),22,GOLD)
+				txt(d.name,Vector2(402,y+63),17)
+				var choice:int=state.tale_choices[i]
+				var ready:bool=state.tale_unlocked(i)
+				wrapped(t.choices[choice].outcome if choice>=0 else t.intro if ready else "Najpierw rozstrzygnij poprzednią opowieść.",Vector2(402,y+96),632,17)
+				button("poi:"+str(t.site),Rect2(402,y+153,646,46),"Wróć do miejsca" if choice>=0 else "Idź do miejsca" if ready else "Najpierw poprzednie wydarzenie",ready,true)
+		"tale":
+			var i:int=Chronicle.at_site(selected_discovery)
+			if i<0:return
+			var t:Dictionary=Chronicle.TALES[i]
+			var d:Dictionary=Campaign.DISCOVERIES[t.site]
+			heading(t.title,Vector2(214,157),27,GOLD)
+			button("discoveryback",Rect2(842,110,132,44),"Odkrycie")
+			frame_arch(Rect2(213,204,205,391),Color("#28232e"),GOLD)
+			art(MARSH if state.region==3 else LANDMARK_ART,d.art,Vector2(315,472),1.95)
+			heading_center("Opowieść",Rect2(223,520,185,44),20)
+			wrapped(t.intro,Vector2(438,215),615,17)
+			if not state.tale_unlocked(i):
+				wrapped("Najpierw odwiedź: "+Campaign.DISCOVERIES[Chronicle.TALES[i-1].site].name,Vector2(438,330),615,19,GOLD)
+				button("tales",Rect2(438,460,620,60),"Zobacz opowieści krainy",true,true)
+			else:
+				if i%2==1:wrapped(t.follow[state.tale_choices[i-1]],Vector2(438,289),615,16,Color("#c8b3ed"))
+				for j in 2:
+					var pick:Dictionary=t.choices[j]
+					var reward:Array=state.tale_reward(i,j)
+					var y:float=330+j*156
+					var chosen:bool=state.tale_choices[i]==j
+					box(Rect2(438,y,628,146),Color("#322933"),GOLD if chosen else Color("#887566"),14)
+					txt(pick.label,Vector2(453,y+25),19,GOLD)
+					txt("Koszt: %d zł • %d dr • %d kam"%pick.cost,Vector2(453,y+48),14)
+					txt("Nagroda: %d zł • %d dr • %d kam • %d EXP • %d pkt"%reward,Vector2(453,y+70),14)
+					txt(pick.outcome,Vector2(453,y+93),14,Color("#c4b8a4"))
+					button("talechoice:"+str(j),Rect2(453,y+101,597,38),"Wybrano ✓" if chosen else "Zdecyduj" if state.tale_choices[i]<0 else "Inna decyzja",state.can_resolve_tale(i,j),true)
+			button("tales",Rect2(214,612,205,58),"Opowieści",true,true)
 		"discovery":
 			var d:Dictionary=Campaign.DISCOVERIES[selected_discovery]
 			heading(d.name,Vector2(214,161),26,GOLD)
@@ -1319,7 +1382,10 @@ func draw_modal():
 				if reward[k]>0:detail.append(str(reward[k])+" "+["złota","drewna","kamienia","EXP","pkt talentu"][k])
 			txt(" · ".join(detail),Vector2(518,441),16,PAPER)
 			button("claim:"+str(selected_discovery),Rect2(518,493,524,65),"Już zbadano" if state.discovered.has(selected_discovery) else "Zbadaj miejsce",not state.discovered.has(selected_discovery),true)
-			txt("Odkrycia są jednorazowe i zapisują się w kronice.",Vector2(518,602),16,Color("#c2b49d"))
+			var tale:int=Chronicle.at_site(selected_discovery)
+			if tale>=0:
+				button("tale",Rect2(518,572,524,64),"Opowieść • "+("ukończona" if state.tale_choices[tale]>=0 else "podejmij decyzję" if state.tale_unlocked(tale) else "poznaj warunek"),state.discovered.has(selected_discovery),true)
+			else:txt("Odkrycia są jednorazowe i zapisują się w kronice.",Vector2(518,602),16,Color("#c2b49d"))
 		"backup":
 			heading("Kopia zapisu gry",Vector2(234,167),27,GOLD)
 			txt("Wyeksportuj zapis do wybranego pliku JSON poza pamięcią aplikacji.",Vector2(234,235),19)
@@ -1333,7 +1399,7 @@ func draw_modal():
 			heading("Jak grać",Vector2(234,167),29,GOLD)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.0.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.1.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -1442,6 +1508,10 @@ func action(id:String):
 		"recipenext":recipe_page=mini(floori((Economy.ORDERS.size()-1)/3.0),recipe_page+1)
 		"map": modal="map"
 		"journal": modal="journal"
+		"tales": modal="tales"
+		"discoveryback":modal="discovery"
+		"tale":
+			if Chronicle.at_site(selected_discovery)>=0 and state.discovered.has(selected_discovery):modal="tale"
 		"story":modal="story"
 		"actclaim":
 			if state.claim_act():
@@ -1499,6 +1569,9 @@ func action(id:String):
 					return
 				"contract":ok=state.contract_interact(i)
 				"actchoice":ok=state.choose_act(i)
+				"talechoice":
+					ok=state.resolve_tale(Chronicle.at_site(selected_discovery),i)
+					if ok:tell("Decyzja zapisana w kronice.")
 				"cast":
 					state.queue_skill(i)
 					return

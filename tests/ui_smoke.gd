@@ -232,6 +232,38 @@ func run():
 	if not game.state.discovered.has(0) or game.state.gold!=gold_before+15:
 		fail("discovery reward button")
 		return
+	# New story: first encounter, journal navigation and linked second encounter.
+	await tap(780,602)
+	if game.modal!="tale":
+		fail("discovery story button")
+		return
+	await snap("tale")
+	await tap(725,450)
+	if game.state.tale_choices[0]!=0:
+		fail("first tale decision")
+		return
+	await tap(312,640)
+	if game.modal!="tales":
+		fail("regional tales")
+		return
+	await snap("tales")
+	await tap(704,614)
+	game.state.position=game.state.point(game.state.DISCOVERIES[1].pos)
+	await process_frame
+	await process_frame
+	if game.modal!="discovery" or game.selected_discovery!=1:
+		fail("navigate to linked tale")
+		return
+	await tap(780,520)
+	await tap(780,602)
+	if game.modal!="tale":
+		fail("linked tale")
+		return
+	await snap("tale-followup")
+	await tap(725,606)
+	if game.state.tale_choices[1]!=1:
+		fail("second tale decision")
+		return
 	# Gear detail UI, selecting a real available item and observing stats.
 	await tap(1032,130)
 	game.state.grant_item(0)
@@ -349,7 +381,7 @@ func run():
 	await process_frame
 	await process_frame
 	await tap(107,157)
-	await tap(700,615)
+	await tap(407,615)
 	if game.modal!="story":
 		fail("story dialogue")
 		return
@@ -376,7 +408,7 @@ func run():
 	await process_frame
 	await process_frame
 	await tap(107,157)
-	await tap(700,615)
+	await tap(407,615)
 	await tap(744,569)
 	if game.state.act_choices[3]!=1:
 		fail("final branch selected")

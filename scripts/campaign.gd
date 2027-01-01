@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 6
+const VERSION = 7
+const Chronicle=preload("res://scripts/chronicle_data.gd")
 const Story=preload("res://scripts/story_data.gd")
 const Economy=preload("res://scripts/economy_data.gd")
 const Skills=preload("res://scripts/skill_data.gd")
@@ -121,6 +122,37 @@ var quest:int=0
 var sidequests:Array=[0,0,0,0]
 var act_choices:Array=[-1,-1,-1,-1]
 var act_claimed:Array=[0,0,0,0]
+
+var tale_choices:Array=[-1,-1,-1,-1,-1,-1,-1,-1]
+
+func tale_unlocked(i:int)->bool:
+	return i>=0 and i<Chronicle.TALES.size() and (i%2==0 or tale_choices[i-1]>=0)
+
+func tale_reward(i:int,choice:int)->Array:
+	var reward:Array=Chronicle.TALES[i].choices[choice].reward.duplicate()
+	if i%2==1 and tale_choices[i-1]>=0:
+		var bonus:Array=Chronicle.TALES[i].bonus[tale_choices[i-1]]
+		for j in 3:reward[j]+=bonus[j]
+	return reward
+
+func can_resolve_tale(i:int,choice:int)->bool:
+	if not tale_unlocked(i) or choice<0 or choice>1 or battle>=0 or dungeon>=0 or tale_choices[i]>=0:return false
+	var site:int=Chronicle.TALES[i].site
+	return discovery_region(site)==region and discovered.has(site) and position.distance_to(point(DISCOVERIES[site].pos))<=1.5 and can_pay(Chronicle.TALES[i].choices[choice].cost)
+
+func resolve_tale(i:int,choice:int)->bool:
+	if not can_resolve_tale(i,choice):return false
+	var reward:Array=tale_reward(i,choice)
+	if not spend(Chronicle.TALES[i].choices[choice].cost):return false
+	tale_choices[i]=choice
+	gold+=int(reward[0])
+	wood+=int(reward[1])
+	stone+=int(reward[2])
+	var before:int=level
+	gain_xp(int(reward[3]))
+	points+=int(reward[4])
+	if level>before:heal()
+	return true
 
 func near_story_npc()->bool:
 	return battle<0 and dungeon<0 and position.distance_to(NPC_POS)<=1.45
@@ -817,7 +849,7 @@ func discover(i:int)->bool:
 	return true
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -881,7 +913,11 @@ func restore(original:Dictionary)->bool:
 		data.act_choices=[-1,-1,-1,-1]
 		data.act_claimed=[0,0,0,0]
 		data.version=6
+	if data.get("version")==6:
+		data.tale_choices=[-1,-1,-1,-1,-1,-1,-1,-1]
+		data.version=7
 	if data.get("version")!=VERSION:return false
+	if not valid_fixed(data.get("tale_choices"),Chronicle.TALES.size(),-1,1):return false
 	if not valid_fixed(data.get("act_choices"),4,-1,1) or not valid_fixed(data.get("act_claimed"),4,0,1):return false
 	for i in range(4):
 		if data.act_claimed[i]>0 and data.act_choices[i]<0:return false
@@ -913,6 +949,8 @@ func restore(original:Dictionary)->bool:
 	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),4,0,2):return false
 	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()],["dungeon_defeated",Dungeon.ENEMIES.size(),Dungeon.ENEMIES.size()],["dungeon_chests",Dungeon.CHESTS.size(),Dungeon.CHESTS.size()],["dungeon_traps",Dungeon.TRAPS.size(),Dungeon.TRAPS.size()]]:
 		if not valid_ids(data.get(entry[0]),entry[1],entry[2]):return false
+	for i in Chronicle.TALES.size():
+		if data.tale_choices[i]>=0 and (not data.discovered.map(func(n):return int(n)).has(Chronicle.TALES[i].site) or (i%2==1 and data.tale_choices[i-1]<0)):return false
 	if data.party.is_empty() or not data.party.all(func(i):return data.owned.has(i)):return false
 	var normalized_defeated:Array=data.defeated.map(func(n):return int(n))
 	var unlocked:int=2 if normalized_defeated.has(7) and normalized_defeated.has(3) else 1 if normalized_defeated.has(3) else 0
@@ -974,6 +1012,7 @@ func restore(original:Dictionary)->bool:
 	sidequests=data.sidequests.map(func(n):return int(n))
 	act_choices=data.act_choices.map(func(n):return int(n))
 	act_claimed=data.act_claimed.map(func(n):return int(n))
+	tale_choices=data.tale_choices.map(func(n):return int(n))
 	position=point(data.pos)
 	battle=-1
 	auto_skills=data.get("auto_skills",true)

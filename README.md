@@ -2,6 +2,13 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.1.0-alpha — Opowieści z pogranicza
+
+- Osiem nowych wydarzeń fabularnych, po dwa w każdej z czterech krain. Pomóż uchodźcom, odnajdź zwiadowcę, uwolnij echo strażnika i poznaj historię przewoźnika. Dalsza opowieść zależy od poprzedniego wyboru i daje inną nagrodę.
+- Kronika → Opowieści krainy pokazuje stan obu wydarzeń i prowadzi do miejsca. Zbadaj obiekt, wybierz Opowieść i podejmij decyzję. Koszt, nagroda i konsekwencja widoczne przed wyborem; decyzji ani nagród nie można powtarzać. Wydarzenia są opcjonalne.
+- Zapis v7 migruje v1–6, zachowuje wcześniejsze odkrycia i postęp. Już zbadane miejsca pozwalają przejść nowe opowieści, bez restartu kampanii.
+- Testy wszystkich kombinacji decyzji, rzeczywistych nagród, ograniczeń, migracji i interakcji dotykowej.
+
 ## 1.0.0-alpha — Podpisane aktualizacje (wersja rozwojowa)
 
 - Wydania Androida otrzymują stały, odrębny certyfikat podpisu Embervale. Workflow publikuje APK i plik SHA-256 dopiero po testach, weryfikacji podpisu, pakietu i numeru kompilacji oraz uruchomieniu podpisanego APK na emulatorze.
@@ -110,6 +117,7 @@ godot --headless --script tests/loot_dungeon_test.gd
 godot --headless --script tests/combat_test.gd
 godot --headless --script tests/economy_test.gd
 godot --headless --script tests/story_test.gd
+godot --headless --script tests/chronicle_test.gd
 godot --headless --script tests/update_backup_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
