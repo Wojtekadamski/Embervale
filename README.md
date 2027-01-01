@@ -2,6 +2,13 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.5.0-alpha — Sztuka starcia i taktyczne AUTO
+
+- Osobne animacje przygotowania, lotu pocisku, doskoku, trafienia, odrzutu i kontrataku; efekty cięć, strzał, ognia, lodu, trucizny, cienia, leczenia, osłony i wzmocnienia. Bossowie mają wyraźne fazy kontrataku, fale i obrażenia poszczególnych bohaterów. Paski HP zmieniają się w kolejności animowanych zdarzeń; ekran zwycięstwa czeka na zakończenie efektu. Grafika wykorzystuje własne sprite'y i rysowane w kodzie efekty, bez pożyczonych assetów.
+- Przycisk **AUTO** na arenie włącza taktycznego automatycznego gracza. Analizuje wszystkie legalne ataki bohaterów i cele; symuluje je na kopiach stanu, ocenia obrażenia, wyeliminowanie niebezpiecznych wrogów, przeżywalność drużyny, leczenie, tarcze, efekty i cooldowny. Dla czterech najlepszych opcji przeprowadza ograniczoną analizę następnej akcji. Używa oczekiwanej wartości krytyka w przewidywaniu, bez podglądania prawdziwego losowania. Wykonuje akcję tym samym silnikiem co gracz, bez dodatkowych tur ani obrażeń. To heurystyka z dwukrokową analizą, nie dowód globalnej optymalności. Można zatrzymać AUTO po bieżącej animacji.
+- Przycisk Tempo ×1 / ×2 steruje długością animacji, nie zmienia mechaniki ani liczby akcji. Domyślna walka ręczna; oba ustawienia zapisują się w v12 (migracja v1–11).
+- Testy AUTO: nie modyfikuje prawdziwego stanu podczas symulacji, nie narusza kolejności ani cooldownów i nie zużywa losowań, wybiera cel w grupie, użyteczne leczenie i zdolności broni. Test interfejsu uruchamia i zatrzymuje AUTO, weryfikuje zakończenie animacji przed wynikiem i kontratak bossa.
+
 ## 1.4.0-alpha — Rozległe królestwa i głębokie lochy
 
 - Wszystkie cztery krainy mają teraz **200 × 200 pól**, czyli 40 000 pól każda (11,1× względem 1.3). Dotychczasowy zoom i pole widzenia bez zmian. Teren i dekoracje generowane w fragmentach 10 × 10 wokół kamery, pamięć podręczna maksymalnie 25 aktywnych fragmentów; nawigacja A* wykorzystuje logiczną siatkę aktualnej krainy. Odkrywanie zapisuje odwiedzone fragmenty, atlas zasłania nieodkryte obszary mgłą wojny.
@@ -147,6 +154,7 @@ godot --headless --script tests/chronicle_test.gd
 godot --headless --script tests/tactics_test.gd
 godot --headless --script tests/frontier_test.gd
 godot --headless --script tests/expansion_test.gd
+godot --headless --script tests/ai_test.gd
 godot --headless --script tests/update_backup_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
@@ -166,8 +174,10 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 9. [x] Arena turowa, zdolności broni, trudności, atrybuty i lista zadań (1.2.0).
 10. [x] Większe mapy 60×60, zróżnicowane grupy wrogów, elity, minibossowie i eksploracja (1.3.0).
 11. [x] 200×200, fragmenty mapy i mgła wojny, cztery większe lochy (1.4.0).
-12. [ ] Kolejne krainy.
-13. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
+12. [x] Animacje starć i taktyczne AUTO (1.5.0).
+13. [ ] Inicjatywa SPD i własne tury wszystkich żywych jednostek.
+14. [ ] Kolejne krainy.
+15. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia
 Godot 4.8 • GDScript • GL Compatibility • konfiguracja landscape • zapis JSON z walidacją i atomowym zastąpieniem. Kod nie wymaga dodatkowego pluginu ani klucza API.

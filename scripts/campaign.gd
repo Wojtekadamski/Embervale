@@ -1,6 +1,6 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 11
+const VERSION = 12
 const Frontier=preload("res://scripts/frontier_data.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
@@ -328,7 +328,18 @@ var enemy_hp:int=0
 var turn:int=0
 var result:String=""
 # Combat state is encounter-local. The saved v4 campaign remains compatible.
-var auto_skills:bool=true # Legacy save preference; manual tactical UI always chooses explicitly.
+var auto_skills:bool=true # Legacy regression-only preference.
+var auto_battle:bool=false
+var battle_fast:bool=false
+var simulation:bool=false
+var last_action_hp:Array=[]
+var last_final_hp:Array=[]
+var last_foe_after_action:Array=[]
+var last_single_after_action:int=0
+var counter_damage:Dictionary={}
+var counter_pattern:String=""
+var counter_foe_id:int=-1
+var counter_healed_foe:int=-1
 var difficulty:int=1
 var attributes:Array=[]
 const ATTRIBUTE_CAP:int=10
@@ -544,6 +555,7 @@ func counter_foe(round_number:int)->int:
 func group_counter(alive:Array)->String:
 	var prior:int=foe_target
 	var attacker:int=counter_foe(turn)
+	counter_foe_id=attacker
 	select_foe(attacker)
 	var e:Dictionary=group_foe(attacker)
 	e.atk=roundi(e.atk*(1.0+.12*(live_foes().size()-1)))
@@ -558,6 +570,8 @@ func group_counter(alive:Array)->String:
 			foe_hp[weakest]=mini(int(group_foe(weakest).hp),int(foe_hp[weakest])+roundi(e.atk*.75)+8)
 			enemy_hp=foe_hp[foe_target]
 			last_hit=0
+			counter_healed_foe=weakest
+			counter_pattern="heal"
 			pattern=" • leczenie wroga"
 		else:pattern=enemy_response(e,alive)
 	else:pattern=enemy_response(e,alive)
@@ -584,6 +598,15 @@ func group_expire():
 			foe_effects[j][k][0]-=1
 			if foe_effects[j][k][0]<=0:foe_effects[j].erase(k)
 
+func tactical_copy():
+	var c=get_script().new()
+	for key in ["gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","result"]:
+		c.set(key,get(key))
+	for key in ["building_levels","party","owned","gear","talents","vitality","research","hp","attributes","equipment","item_counts","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+		c.set(key,get(key).duplicate(true))
+	c.simulation=true
+	return c
+
 func enemy_intent()->String:
 	if battle<0:return ""
 	var e:Dictionary=group_foe(counter_foe(turn+1)) if frontier_active() else enemy_data(battle)
@@ -609,6 +632,12 @@ func take_action(i:int,kind:int)->bool:
 	last_counter=false
 	last_critical=false
 	last_hit=0
+	counter_damage.clear()
+	counter_pattern=""
+	counter_foe_id=-1
+	counter_healed_foe=-1
+	last_action_hp=[]
+	last_final_hp=[]
 	var bonus:int=0
 	if kind==1:bonus=cast_skill(i,alive)+2*attribute(i,3)
 	elif kind==2:bonus=cast_weapon(i)+2*attribute(i,3)
@@ -628,8 +657,12 @@ func take_action(i:int,kind:int)->bool:
 	var armor:int=maxi(0,int(e.armor)-corrosion-status("vulnerable"))
 	if e.pattern=="guard" and round_no%3==0:armor+=10
 	var dmg:int=maxi(1,d-armor)+bonus
-	last_critical=randi_range(1,100)<=critical_chance(i)
-	if last_critical:dmg=roundi(dmg*1.5)
+	# The AI preview uses expected critical damage without touching the actual RNG.
+	if simulation:
+		dmg=roundi(dmg*(1.0+critical_chance(i)*.005))
+	else:
+		last_critical=randi_range(1,100)<=critical_chance(i)
+		if last_critical:dmg=roundi(dmg*1.5)
 	last_actor=i
 	action_count+=1
 	actions_in_round+=1
@@ -637,9 +670,13 @@ func take_action(i:int,kind:int)->bool:
 	last_damage=dmg
 	var drain:int=effect_power(i,"leech")
 	if drain>0:hp[i]=mini(max_hp(i),int(hp[i])+mini(dmg,drain))
+	last_action_hp=hp.duplicate()
 	var name:String=HEROES[i].name+" • "+("Atak" if kind==0 else Skills.SKILLS[i].short if kind==1 else weapon_skill(i).name)
 	result=name+" • "+str(dmg)+" obr."+(" • KRYT." if last_critical else "")
-	if hit_selected(dmg,e):return true
+	var ended:bool=hit_selected(dmg,e)
+	last_foe_after_action=foe_hp.duplicate()
+	last_single_after_action=enemy_hp
+	if ended:return true
 	for j in HEROES.size():
 		if cooldowns[j]>0 and not (kind==1 and i==j):cooldowns[j]-=1
 		if weapon_cooldowns[j]>0 and not (kind==2 and i==j):weapon_cooldowns[j]-=1
@@ -659,6 +696,7 @@ func take_action(i:int,kind:int)->bool:
 		else:expire_statuses()
 		action_budget=next_budget()
 		result=name+" • %d obr. • Kontratak %d%s"%[last_damage,last_hit,pattern]
+	last_final_hp=hp.duplicate()
 	return true
 
 var cooldowns:Array=[]
@@ -670,6 +708,12 @@ var last_damage:int=0
 var last_hit:int=0
 
 func reset_combat():
+	last_action_hp=[]
+	last_final_hp=[]
+	counter_damage.clear()
+	counter_pattern=""
+	counter_foe_id=-1
+	counter_healed_foe=-1
 	cooldowns.resize(HEROES.size())
 	cooldowns.fill(0)
 	for i in HEROES.size():cooldowns[i]=1+i%3
@@ -1012,6 +1056,7 @@ func trigger_trap(i:int)->bool:
 	return true
 
 func win(e:Dictionary)->String:
+	last_final_hp=hp.duplicate()
 	var id:int=battle
 	var in_dungeon:bool=Dungeon.is_battle(id)
 	if frontier_active():
@@ -1086,6 +1131,9 @@ func fight_round()->String:
 	return result
 
 func enemy_response(e:Dictionary,alive:Array)->String:
+	var before_hp:Array=hp.duplicate()
+	counter_pattern=String(e.pattern)
+	if not frontier_active():counter_foe_id=0
 	var target:int=alive[-1] if e.pattern=="flank" else alive[0]
 	var frost:int=0
 	if turn%3==0:
@@ -1114,6 +1162,9 @@ func enemy_response(e:Dictionary,alive:Array)->String:
 	if e.pattern=="inferno" and turn%5==0:
 		for i in alive:hp[i]=maxi(0,int(hp[i])-12)
 		pattern=" • pożoga"
+	counter_damage.clear()
+	for i in alive:
+		if hp[i]<before_hp[i]:counter_damage[i]=int(before_hp[i])-int(hp[i])
 	if alive.has(2) and hp[2]>0 and turn%2==0:
 		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4+effect_power(2,"healing")+3*attribute(2,4))
 	if alive.has(5) and hp[5]>0 and turn%3==0:
@@ -1140,6 +1191,7 @@ func heal_weakest(alive:Array,amount:int):
 	if best>=0:hp[best]=mini(max_hp(best),int(hp[best])+amount)
 
 func lose()->String:
+	last_final_hp=hp.duplicate()
 	battle=-1
 	if dungeon>=0:leave_dungeon()
 	else:position=Vector2(4,4)
@@ -1340,7 +1392,7 @@ func is_explored(r:int,p:Vector2)->bool:
 	return explored_lookup.has(Frontier.chunk_id(r,p))
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -1425,7 +1477,12 @@ func restore(original:Dictionary)->bool:
 		data.explored_chunks=[]
 		data.dungeon_seen=[]
 		data.version=11
+	if data.get("version")==11:
+		data.auto_battle=false
+		data.battle_fast=false
+		data.version=12
 	if data.get("version")!=VERSION:return false
+	if not data.get("auto_battle",false) is bool or not data.get("battle_fast",false) is bool:return false
 	if not valid_ids(data.get("explored_chunks"),4*Frontier.CHUNKS*Frontier.CHUNKS,4*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),196,196):return false
 	for key in ["frontier_defeated","frontier_sites","frontier_caches"]:
 		if not valid_ids(data.get(key),Frontier.TOTAL,Frontier.TOTAL):return false
@@ -1553,6 +1610,8 @@ func restore(original:Dictionary)->bool:
 	position=point(data.pos)
 	battle=-1
 	auto_skills=data.get("auto_skills",true)
+	auto_battle=data.get("auto_battle",false)
+	battle_fast=data.get("battle_fast",false)
 	reset_combat()
 	if legacy:heal()
 	else:hp=data.hp.map(func(n):return int(n))

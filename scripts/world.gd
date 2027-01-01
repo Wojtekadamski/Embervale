@@ -2,6 +2,8 @@ extends Node2D
 const Campaign=preload("res://scripts/campaign.gd")
 const Backup=preload("res://scripts/save_backup.gd")
 const Frontier=preload("res://scripts/frontier_data.gd")
+const Brain=preload("res://scripts/tactical_ai.gd")
+const FX=preload("res://scripts/arena_fx.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
 const Story=preload("res://scripts/story_data.gd")
@@ -73,6 +75,9 @@ var frontier_outcome:String=""
 var world_path:Array=[]
 var world_path_goal:Vector2=Vector2(-1,-1)
 var arena_hit_foe:int=0
+var arena_anim:Dictionary={}
+var arena_time:float=0.0
+var auto_delay:float=0.0
 const ATLAS_RECT=Rect2(235,209,456,456)
 var atlas_sector:int=0
 var chunk_cache:Dictionary={}
@@ -159,6 +164,15 @@ func _process(dt):
 	clock+=dt
 	toast_time=maxf(0,toast_time-dt)
 	flash=maxf(0,flash-dt)
+	if not arena_anim.is_empty():
+		arena_time+=dt*(2.0 if state.battle_fast else 1.0)
+		if arena_time>=float(arena_anim.duration):
+			arena_anim={}
+			arena_time=0
+			auto_delay=.20
+			if state.battle<0:finish_battle_animation()
+		queue_redraw()
+		return
 	if state.battle>=0:
 		is_walking=false
 		if arena_id!=state.battle or state.action_count==0 and selected_fighter<0:
@@ -166,11 +180,21 @@ func _process(dt):
 			selected_fighter=-1
 			modal=""
 			flash=0
+			auto_delay=.38
 		if not state.can_act(selected_fighter):
 			for i in state.party:
 				if state.can_act(i):
 					selected_fighter=i
 					break
+		if state.auto_battle:
+			auto_delay-=dt
+			if auto_delay<=0:
+				var a:Dictionary=Brain.choose(state)
+				if not a.is_empty():
+					selected_fighter=a.hero
+					if state.frontier_active():state.select_foe(a.target)
+					perform_battle_action(a.kind)
+				auto_delay=.20
 	elif modal=="" and state.battle<0 and state.dungeon>=0:
 		move_dungeon(dt)
 	elif modal=="" and state.battle<0:
@@ -738,8 +762,94 @@ func draw_task_marker():
 		var v:Vector2=(p-clamped).normalized()
 		poly([clamped+v*22,clamped-v*6+v.orthogonal()*9,clamped-v*6-v.orthogonal()*9],GOLD)
 
+func arena_hero_pos(hero:int)->Vector2:
+	var j:int=state.party.find(hero)
+	return Vector2(90+(j%3)*214,259+floori(j/3.0)*168)
+
+func arena_foe_pos(target:int,count:int)->Vector2:
+	if count<=0:return Vector2(982,321)
+	var w:float=513.0/count-7
+	return Vector2(731+target*(513.0/count)+w/2,242)
+
+func arena_value(before:int,mid:int,after:int)->int:
+	if arena_anim.is_empty():return after
+	if arena_time<.36:return roundi(lerpf(before,mid,FX.smoothstep01((arena_time-.24)/.12)))
+	if arena_time<.84:return mid
+	return roundi(lerpf(mid,after,FX.smoothstep01((arena_time-.84)/.18)))
+
+func shown_hero_hp(i:int)->int:
+	if arena_anim.is_empty():return state.hp[i]
+	return arena_value(arena_anim.before_hp[i],arena_anim.action_hp[i],arena_anim.after_hp[i])
+
+func shown_foe_hp(i:int)->int:
+	if arena_anim.is_empty():return int(state.foe_hp[i]) if state.frontier_active() else state.enemy_hp
+	return arena_value(arena_anim.before_foes[i],arena_anim.action_foes[i],arena_anim.after_foes[i])
+
+func draw_actor_fx(group:bool,count:int):
+	if arena_anim.is_empty():return
+	var a:Dictionary=arena_anim
+	var origin:Vector2=arena_hero_pos(a.actor)
+	var aim:Vector2=arena_foe_pos(a.target,count if group else 0)
+	var style:String=a.style
+	var color:Color=FX.color_for(style)
+	var t:float=arena_time
+	if t<.24:
+		FX.glow(self,origin,22,color,FX.smoothstep01(t/.24))
+		FX.aura(self,origin,style,clampf(t/.24,0,1))
+	if t>=.10 and t<.39:
+		var progress:float=clampf((t-.10)/.29,0,1)
+		if FX.melee(style):
+			var p:Vector2=origin.lerp(aim+Vector2(-28,17),FX.smoothstep01(progress))+Vector2(0,-sin(progress*PI)*64)
+			unit(p+Vector2(0,40),a.actor,0,false,1.08,1.0)
+		else:
+			FX.projectile(self,origin,aim,style,progress)
+	if t>=.36 and t<.72:
+		var impact:float=(t-.36)/.36
+		if FX.melee(style):FX.slash(self,aim,color,impact,a.kind!=0)
+		else:FX.burst(self,aim,color,impact,53 if a.kind!=0 else 34)
+		centered("−"+str(a.damage)+(" KRYT!" if a.critical else ""),Rect2(aim+Vector2(-88,-70-impact*37),Vector2(176,42)),25,color)
+		for hero in state.party:
+			var gain:int=int(a.action_hp[hero])-int(a.before_hp[hero])
+			if gain>0:
+				var hp_pos:Vector2=arena_hero_pos(hero)
+				FX.aura(self,hp_pos,"heal",impact)
+				centered("+"+str(gain),Rect2(hp_pos+Vector2(-40,-45-impact*20),Vector2(80,30)),18,Color("#a3efbf"))
+		if style in ["shield","hymn","root"]:
+			for hero in state.party:
+				if a.before_hp[hero]>0:FX.aura(self,arena_hero_pos(hero),style,impact)
+	if not a.counter:return
+	var enemy_origin:Vector2=arena_foe_pos(maxi(0,a.counter_foe),count if group else 0)
+	var counter_style:String=a.counter_pattern
+	var energy:Color=FX.color_for(counter_style)
+	if t>=.58 and t<.83:
+		FX.glow(self,enemy_origin,36,energy,FX.smoothstep01((t-.58)/.25))
+		FX.aura(self,enemy_origin,counter_style,(t-.58)/.25)
+	if t>=.82 and t<1.10:
+		var progress:float=clampf((t-.82)/.28,0,1)
+		var targets:Array=[]
+		for hero in a.counter_damage:targets.append(arena_hero_pos(int(hero)))
+		if not targets.is_empty():
+			if targets.size()>1 or counter_style in ["cleave","blizzard","inferno","tide"]:
+				FX.shockwave(self,enemy_origin,targets,counter_style,progress)
+			else:
+				FX.projectile(self,enemy_origin,targets[0],counter_style,progress)
+		elif a.counter_healed>=0:
+			FX.aura(self,arena_foe_pos(a.counter_healed,count),"heal",progress)
+	if t>=1.04 and t<1.30:
+		var p:float=(t-1.04)/.26
+		for hero in a.counter_damage:
+			var target:Vector2=arena_hero_pos(int(hero))
+			FX.burst(self,target,energy,p,38)
+			centered("−"+str(a.counter_damage[hero]),Rect2(target+Vector2(-44,-42-p*17),Vector2(88,28)),19,Color("#ffad94"))
+
 func draw_arena():
-	var e:Dictionary=state.enemy_data(state.battle)
+	var animating:bool=not arena_anim.is_empty()
+	var display_battle:int=int(arena_anim.battle) if animating else state.battle
+	var group:bool=bool(arena_anim.group) if animating else state.frontier_active()
+	var e:Dictionary=arena_anim.enemy if animating else state.enemy_data(state.battle)
+	var chosen_target:int=int(arena_anim.target) if animating else state.foe_target
+	var display_hp:int=shown_foe_hp(chosen_target if group else 0)
+	var can_input:bool=not animating and not state.auto_battle and state.battle>=0
 	var biome:Color=[Color("#34483c"),Color("#3a4659"),Color("#503033"),Color("#254c4b")][state.region] if state.dungeon<0 else Color("#443a47")
 	draw_rect(Rect2(0,0,1280,800),Color("#15151f"))
 	for row in 14:
@@ -758,119 +868,142 @@ func draw_arena():
 	draw_line(Vector2(24,105),Vector2(1256,105),GOLD,2,true)
 	heading("Walka turowa",Vector2(32,38),29,GOLD)
 	txt(Tactics.DIFFICULTIES[state.difficulty].name+" • Runda "+str(state.turn+1),Vector2(34,75),19)
-	heading_center(state.group_data().name if state.frontier_active() else e.name,Rect2(710,12,545,45),25,GOLD)
-	centered((e.name+" • " if state.frontier_active() else "")+"%d / %d HP"%[state.enemy_hp,e.hp],Rect2(730,57,515,30),18)
-	hpbar(Vector2(731,91),510,float(state.enemy_hp)/e.hp,Color("#de736e"))
+	button("battle_auto",Rect2(310,23,200,57),"AUTO: WŁ." if state.auto_battle else "AUTO: WYŁ.",state.battle>=0,true)
+	button("battle_speed",Rect2(525,23,165,57),"Tempo ×2" if state.battle_fast else "Tempo ×1",state.battle>=0)
+	heading_center((arena_anim.group_name if animating else state.group_data().name) if group else e.name,Rect2(710,12,545,45),24,GOLD)
+	centered((e.name+" • " if group else "")+"%d / %d HP"%[display_hp,e.hp],Rect2(730,57,515,30),18)
+	hpbar(Vector2(731,91),510,float(display_hp)/e.hp,Color("#de736e"))
 	box(Rect2(27,128,672,420),Color("#1d1b25e8"),GOLD,22)
-	heading("Wybierz bohatera",Vector2(48,160),21,GOLD)
+	heading("Taktyczne AUTO" if state.auto_battle else "Wybierz bohatera",Vector2(48,160),21,GOLD)
 	txt("Front przyjmuje ciosy • nie atakuj dwa razy pod rząd",Vector2(48,184),14)
 	for j in state.party.size():
 		var i:int=state.party[j]
 		var x:float=45+(j%3)*214
 		var y:float=200+floori(j/3.0)*168
 		var active:bool=state.can_act(i)
-		var picked:bool=i==selected_fighter and active
+		var picked:bool=i==(int(arena_anim.actor) if animating else selected_fighter)
+		var display_hero_hp:int=shown_hero_hp(i)
 		box(Rect2(x,y,204,158),Color("#503a3c") if picked else Color("#2d2934"),GOLD if picked else Color("#58605f") if active else Color("#514650"),16)
 		medallion(Vector2(x+45,y+59),34,picked)
-		unit(Vector2(x+45,y+91),i,0,false,.76,1.0)
+		var recoil:float=0
+		if animating and arena_anim.counter_damage.has(i) and arena_time>=1.04:recoil=sin((arena_time-1.04)*24)*5
+		unit(Vector2(x+45+recoil,y+91),i,0,false,.76,1.0)
 		txt(Campaign.HEROES[i].name,Vector2(x+86,y+30),18,GOLD if active else Color("#9c98a0"))
 		txt("ATK "+str(state.attack(i)),Vector2(x+86,y+54),15)
 		txt("OBR "+str(state.defense(i)),Vector2(x+86,y+76),14)
-		hpbar(Vector2(x+12,y+108),180,float(state.hp[i])/state.max_hp(i))
-		centered("%d / %d HP"%[state.hp[i],state.max_hp(i)],Rect2(x+10,y+116,184,22),13)
-		centered("Poległ" if state.hp[i]<=0 else "Odpoczywa" if not active else "WYBRANY" if picked else "Gotowy",Rect2(x+10,y+134,184,21),13,GOLD if active else Color("#b09da9"))
-		if active:buttons.append({"id":"fighter:"+str(i),"rect":Rect2(x,y,204,158)})
+		hpbar(Vector2(x+12,y+108),180,float(display_hero_hp)/state.max_hp(i))
+		centered("%d / %d HP"%[display_hero_hp,state.max_hp(i)],Rect2(x+10,y+116,184,22),13)
+		centered("Poległ" if display_hero_hp<=0 else "ATAKUJE" if animating and picked else "Odpoczywa" if not active else "WYBRANY" if picked else "Gotowy",Rect2(x+10,y+134,184,21),13,GOLD if active else Color("#b09da9"))
+		if active and can_input:buttons.append({"id":"fighter:"+str(i),"rect":Rect2(x,y,204,158)})
 	var enemy_pos:Vector2=Vector2(982,396)
-	if state.frontier_active():
-		var g:Dictionary=state.group_data()
-		var count:int=state.foe_hp.size()
+	var foe_count:int=arena_anim.foes.size() if animating and group else state.foe_hp.size() if group else 0
+	if group:
+		var count:int=foe_count
 		for n in count:
-			var f:Dictionary=state.group_foe(n)
+			var f:Dictionary=arena_anim.foes[n] if animating else state.group_foe(n)
 			var x:float=731+n*(513.0/count)
 			var w:float=513.0/count-7
-			var alive:bool=state.foe_hp[n]>0
-			var selected:bool=n==state.foe_target and alive
+			var shown:int=shown_foe_hp(n)
+			var alive:bool=shown>0
+			var selected:bool=n==chosen_target and alive
 			box(Rect2(x,125,w,278),Color("#503334") if selected else Color("#29252f"),GOLD if selected else Color("#796661"),16)
 			var center_p:Vector2=Vector2(x+w/2,305)
-			unit(center_p,f.art,0,true,1.10,-1.0)
+			var recoil:float=0.0
+			if animating and n==chosen_target and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*8
+			if animating and n==arena_anim.counter_foe and arena_time>=.58 and arena_time<1.10:recoil-=sin((arena_time-.58)/.52*PI)*23
+			unit(center_p+Vector2(recoil,0),f.art,0,true,1.10,-1.0)
 			if not alive:draw_rect(Rect2(x,125,w,278),Color(0,0,0,.62))
 			centered(str(n+1)+" • "+("CEL" if selected else "ŻYJE" if alive else "POKONANY"),Rect2(x+2,130,w-4,38),14,GOLD)
 			wrapped(f.name,Vector2(x+8,327),int(w-16),13)
-			hpbar(Vector2(x+9,363),w-18,float(state.foe_hp[n])/f.hp,Color("#de736e"))
-			centered("%d/%d HP"%[state.foe_hp[n],f.hp],Rect2(x+2,373,w-4,25),14)
-			if alive:buttons.append({"id":"foe:"+str(n),"rect":Rect2(x,125,w,278)})
-			if n==arena_hit_foe:enemy_pos=center_p+Vector2(0,25)
+			hpbar(Vector2(x+9,363),w-18,float(shown)/f.hp,Color("#de736e"))
+			centered("%d/%d HP"%[shown,f.hp],Rect2(x+2,373,w-4,25),14)
+			if alive and can_input:buttons.append({"id":"foe:"+str(n),"rect":Rect2(x,125,w,278)})
+			if n==chosen_target:enemy_pos=center_p+Vector2(0,25)
 	else:
 		shadow(enemy_pos,100)
 		var bob:float=roundf(sin(clock*2)*4)
-		if state.battle>=Campaign.ENEMIES.size():
-			art(DUN_ENEMY_ART,Dungeon.art_index(Dungeon.from_battle(state.battle)),enemy_pos+Vector2(0,bob),3.7,-1.0)
+		var recoil:float=0
+		if animating and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*14
+		if animating and arena_anim.counter and arena_time>=.58 and arena_time<1.10:recoil-=sin((arena_time-.58)/.52*PI)*64
+		var art_pos:Vector2=enemy_pos+Vector2(recoil,0)
+		if Dungeon.is_battle(display_battle):
+			art(DUN_ENEMY_ART,Dungeon.art_index(Dungeon.from_battle(display_battle)),art_pos+Vector2(0,bob),3.7,-1.0)
 		else:
-			unit(enemy_pos,state.battle,bob,true,2.4,-1.0)
-	var label:String=state.enemy_intent()
+			unit(art_pos,display_battle,bob,true,2.4,-1.0)
+	var label:String=arena_anim.intent if animating else state.enemy_intent()
 	box(Rect2(725,414,527,134),Color("#382a34f2"),Color("#b47e71"),19)
-	centered("Wróg odpowie za %d akcji"%maxi(1,state.action_budget-state.actions_in_round),Rect2(740,423,497,34),20,GOLD)
+	centered("Kontratak!" if animating and arena_anim.counter and arena_time>=.58 else "Akcja bohatera" if animating else "Wróg odpowie za %d akcji"%maxi(1,state.action_budget-state.actions_in_round),Rect2(740,423,497,34),20,GOLD)
 	centered(label,Rect2(740,461,497,31),18)
 	var labels:Array=[]
 	var translated={"burn":"Żar","bleed":"Krew","poison":"Trucizna","vulnerable":"Podatność","shield":"Tarcza","slow":"Spowoln.","renew":"Odnowa","rally":"Hymn"}
 	for k in state.statuses:labels.append(translated.get(k,k)+" "+str(state.statuses[k]))
 	centered(" · ".join(labels.slice(0,4)),Rect2(740,498,497,25),14)
 	centered(" · ".join(labels.slice(4)),Rect2(740,520,497,22),14)
-	if flash>0 and state.last_actor>=0:
-		var j:int=state.party.find(state.last_actor)
-		var origin:Vector2=Vector2(92+(j%3)*214,259+floori(j/3.0)*168)
-		var energy:Color=Color("#ffe3a0")
-		if state.last_weapon>=0:energy=Color(Tactics.WEAPON_SKILLS[state.last_weapon].color)
-		elif not state.last_casts.is_empty():energy=Color(Skills.SKILLS[state.last_actor].color)
-		draw_line(origin,enemy_pos-Vector2(0,75),Color(energy,flash*2.7),5,true)
-		centered("−"+str(state.last_damage)+(" KRYT!" if state.last_critical else ""),Rect2(850,220-flash*26,264,42),27,energy)
-		if state.last_counter:centered("Kontratak: "+str(state.last_hit),Rect2(210,172,476,25),19,Color("#ef9e8a"))
+	draw_actor_fx(group,foe_count)
 	box(Rect2(20,564,1240,216),Color("#231e29"),GOLD,22)
-	centered(state.result,Rect2(34,570,1212,34),18,PAPER)
-	var i:int=selected_fighter
+	centered(arena_anim.label if animating else state.result,Rect2(34,570,1212,34),18,PAPER)
+	var i:int=int(arena_anim.actor) if animating else selected_fighter
 	if i>=0:
 		heading(Campaign.HEROES[i].name,Vector2(40,634),22,GOLD)
 		var special:Dictionary=state.weapon_skill(i)
-		var ready:bool=flash<=.01
+		var ready:bool=can_input
 		button("battle_basic",Rect2(38,646,384,74),"Atak podstawowy",ready and state.can_use_action(i,0),true)
 		button("battle_class",Rect2(448,646,384,74),Skills.SKILLS[i].name+(" • "+str(state.cooldowns[i])+" akcji" if state.cooldowns[i]>0 else " • GOTOWA"),ready and state.can_use_action(i,1),true)
 		button("battle_weapon",Rect2(858,646,384,74),"Brak specjalnej broni" if special.is_empty() else special.name+(" • "+str(state.weapon_cooldowns[i])+" akcji" if state.weapon_cooldowns[i]>0 else " • GOTOWA"),ready and state.can_use_action(i,2),true)
 		wrapped("Podstawowy cios. Ładuje zdolności.",Vector2(49,743),360,14)
 		wrapped(Skills.SKILLS[i].desc,Vector2(461,743),360,14)
 		wrapped("Załóż rzadką broń poza walką." if special.is_empty() else special.desc,Vector2(871,743),360,14)
-	centered("Po każdej akcji zmienia się aktywny bohater.",Rect2(230,600,800,37),14,Color("#b0a7b3"))
+	centered("AUTO analizuje legalne akcje i następny ruch." if state.auto_battle else "Po każdej akcji zmienia się aktywny bohater.",Rect2(230,600,800,37),14,Color("#b0a7b3"))
 
 func perform_battle_action(kind:int):
-	if flash>.01:return
-	arena_hit_foe=state.foe_target
-	if not state.take_action(selected_fighter,kind):return
-	flash=.34
+	if not arena_anim.is_empty() or not state.can_use_action(selected_fighter,kind):return
+	var actor:int=selected_fighter
+	var id:int=state.battle
+	var group:bool=state.frontier_active()
+	var foe:int=state.foe_target if group else 0
+	var before_hp:Array=state.hp.duplicate()
+	var before_foes:Array=state.foe_hp.duplicate() if group else [state.enemy_hp]
+	var foes:Array=[]
+	if group:
+		for j in state.foe_hp.size():foes.append(state.group_foe(j))
+	var e:Dictionary=state.enemy_data(id)
+	var group_name:String=state.group_data().name if group else e.name
+	var intent:String=state.enemy_intent()
+	var style:String=FX.style(actor,kind,int(state.equipment[actor*3]))
+	if not state.take_action(actor,kind):return
+	arena_anim={"battle":id,"group":group,"group_name":group_name,"foes":foes,"target":foe,"actor":actor,"enemy":e,"style":style,"kind":kind,
+		"before_hp":before_hp,"action_hp":state.last_action_hp.duplicate(),"after_hp":state.last_final_hp.duplicate() if not state.last_final_hp.is_empty() else state.hp.duplicate(),
+		"before_foes":before_foes,"action_foes":state.last_foe_after_action.duplicate() if group else [state.last_single_after_action],
+		"after_foes":state.foe_hp.duplicate() if group else [state.enemy_hp],"counter":state.last_counter,"counter_foe":state.counter_foe_id,"counter_pattern":state.counter_pattern,
+		"counter_damage":state.counter_damage.duplicate(),"counter_healed":state.counter_healed_foe,"damage":state.last_damage,"critical":state.last_critical,
+		"label":state.result,"intent":intent,"duration":1.30 if state.last_counter else .76}
+	arena_time=0
 	if state.battle>=0:
-		# Keep control with the player; highlight a legal next hero.
 		for i in state.party:
-			if state.can_act(i):
-				selected_fighter=i
-				break
+			if state.can_act(i):selected_fighter=i;break
 	else:
-		arena_id=-1
-		selected_fighter=-1
-		dungeon_path.clear()
-		world_path.clear()
-		world_path_goal=Vector2(-1,-1)
-		approaching_frontier=-1
-		approaching_npc=false
-		approaching_discovery=-1
-		approaching_villager=-1
-		approaching_gate=-1
-		if dungeon_nav!=null and state.dungeon<0:dungeon_nav=null
-		target=state.position
-		center_camera()
-		modal="battle_result"
 		save_game()
+
+func finish_battle_animation():
+	arena_id=-1
+	selected_fighter=-1
+	dungeon_path.clear()
+	world_path.clear()
+	world_path_goal=Vector2(-1,-1)
+	approaching_frontier=-1
+	approaching_npc=false
+	approaching_discovery=-1
+	approaching_villager=-1
+	approaching_gate=-1
+	if dungeon_nav!=null and state.dungeon<0:dungeon_nav=null
+	target=state.position
+	center_camera()
+	modal="battle_result"
+	save_game()
 
 func _draw():
 	buttons=[]
-	if state.battle>=0:
+	if state.battle>=0 or not arena_anim.is_empty():
 		draw_arena()
 		return
 	world_labels=[]
@@ -1326,7 +1459,7 @@ func draw_modal():
 			heading("Witaj w Embervale",Vector2(234,167),31,GOLD)
 			txt("Ostatnia iskra",Vector2(234,224),25)
 			for j in 5:
-				txt(["Dolina zamilkła po pojawieniu się Strażnika Otchłani.","Odbuduj osadę i poprowadź drużynę przez lasy oraz ruiny.","Dotknij terenu, by przesunąć drużynę. Zasoby zbierasz z bliska.","Zbliż się do potwora — otworzy się osobna arena walki.","Wybieraj bohatera i atak; zmieniaj postać po każdej akcji."][j],Vector2(234,278+j*45),20)
+				txt(["Dolina zamilkła po pojawieniu się Strażnika Otchłani.","Odbuduj osadę i poprowadź drużynę przez lasy oraz ruiny.","Dotknij terenu, by przesunąć drużynę. Zasoby zbierasz z bliska.","Zbliż się do potwora — otworzy się osobna arena walki.","Wybieraj bohatera i atak lub włącz AUTO podczas starcia."][j],Vector2(234,278+j*45),20)
 			button("close",Rect2(234,575,330,66),"Rozpocznij wyprawę",true,true)
 		"party":
 			heading("Drużyna • "+str(state.party.size())+"/6  ·  talenty "+str(state.points),Vector2(214,157),25,GOLD)
@@ -1889,7 +2022,7 @@ func draw_modal():
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Wybieraj bohaterów w walce, rozwijaj ich atrybuty i talenty.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.4.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Wybieraj bohaterów w walce, rozwijaj ich atrybuty i talenty.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.5.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -1913,7 +2046,7 @@ func _input(event):
 		if not event.pressed or event.button_index!=MOUSE_BUTTON_LEFT:return
 		p=event.position
 	elif event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
-		if state.battle<0:modal="" if modal!="" else "help"
+		if state.battle<0 and arena_anim.is_empty():modal="" if modal!="" else "help"
 		return
 	else: return
 	for j in range(buttons.size()-1,-1,-1):
@@ -1957,7 +2090,15 @@ func _input(event):
 	else:target=uniso(p).clamp(Vector2.ONE,Vector2(N-2,N-2))
 
 func action(id:String):
-	if state.battle>=0:
+	if state.battle>=0 or not arena_anim.is_empty():
+		if id=="battle_auto" and state.battle>=0:
+			state.auto_battle=not state.auto_battle
+			auto_delay=.24
+			return
+		elif id=="battle_speed" and state.battle>=0:
+			state.battle_fast=not state.battle_fast
+			return
+		if state.auto_battle or not arena_anim.is_empty():return
 		if id.begins_with("fighter:"):
 			var i:int=int(id.get_slice(":",1))
 			if state.can_act(i):selected_fighter=i

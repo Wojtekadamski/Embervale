@@ -12,6 +12,12 @@ func tap(x:float,y:float):
 	game._input(event)
 	await process_frame
 	await process_frame
+func wait_anim():
+	for j in 35:
+		if game.arena_anim.is_empty():return
+		await create_timer(.05).timeout
+	if not game.arena_anim.is_empty():fail("animation timed out")
+
 func snap(name:String):
 	if DisplayServer.get_name()=="headless":return
 	var path=OS.get_environment("EMBER_SCREENSHOT")
@@ -356,36 +362,53 @@ func run():
 	await tap(150,270)
 	await snap("turn-arena")
 	await tap(200,682)
-	if game.state.last_actor!=0 or game.state.action_count!=1:
-		fail("basic action through UI")
+	if game.state.last_actor!=0 or game.state.action_count!=1 or game.arena_anim.is_empty():
+		fail("basic action through UI and animation")
 		return
-	await create_timer(.40).timeout
+	await create_timer(.4).timeout
+	await snap("melee-impact")
+	await wait_anim()
 	await tap(365,270)
 	await tap(200,682)
 	if game.state.last_actor!=1 or game.state.action_count!=2:
 		fail("choose second hero")
 		return
-	await create_timer(.40).timeout
+	await wait_anim()
 	await tap(150,270)
 	await tap(640,682)
 	if game.state.last_casts!=[0]:
 		fail("class special through UI")
 		return
+	await create_timer(.42).timeout
 	await snap("combat")
-	await create_timer(.40).timeout
+	await wait_anim()
 	await tap(365,270)
 	await tap(200,682)
-	await create_timer(.40).timeout
+	await wait_anim()
 	await tap(150,270)
 	await tap(1053,682)
 	if game.state.last_weapon!=2:
 		fail("rare weapon special through UI")
 		return
+	await create_timer(.42).timeout
 	await snap("weapon-special")
-	await create_timer(.40).timeout
+	await wait_anim()
+	# Enable AUTO, then pause immediately after one legal action.
+	var count_before:int=game.state.action_count
+	await tap(410,50)
+	await create_timer(.38).timeout
+	if not game.state.auto_battle or game.state.action_count!=count_before+1:
+		fail("AUTO executes legal action")
+		return
+	await tap(410,50)
+	await wait_anim()
+	await create_timer(.35).timeout
+	if game.state.auto_battle or game.state.action_count!=count_before+1:
+		fail("AUTO stops at user toggle")
+		return
 	game.state.enemy_hp=1
-	await tap(365,270)
 	await tap(200,682)
+	await wait_anim()
 	if game.state.battle>=0 or game.modal!="battle_result" or not game.state.dungeon_defeated.has(0):
 		fail("victory screen after actual turn")
 		return
@@ -522,13 +545,20 @@ func run():
 	if not game.state.frontier_active() or game.state.foe_hp[1]!=0 or game.state.foe_target!=0:
 		fail("only chosen foe defeated")
 		return
-	await create_timer(.40).timeout
-	await tap(365,270)
-	await tap(200,682)
+	await wait_anim()
+	await tap(600,50)
+	if not game.state.battle_fast:
+		fail("animation speed toggle")
+		return
+	await tap(410,50)
+	await create_timer(1.0).timeout
+	await wait_anim()
 	if game.state.battle>=0 or game.modal!="battle_result" or not game.state.frontier_defeated.has(0):
 		fail("group victory after both foes")
 		return
 	await tap(640,610)
+	game.state.auto_battle=false
+	game.state.battle_fast=false
 	# Overview zooms to a far sector without revealing it. Travel loads bounded visual chunks.
 	await tap(1170,294)
 	await tap(883,131)
@@ -651,5 +681,14 @@ func run():
 		fail("final boss starts")
 		return
 	await snap("queen")
+	game.state.turn=1
+	game.state.actions_in_round=game.state.action_budget-1
+	await tap(200,682)
+	if game.arena_anim.is_empty() or not game.arena_anim.counter or game.arena_anim.counter_pattern!="tide":
+		fail("boss counter animation")
+		return
+	await create_timer(.95).timeout
+	await snap("boss-counter")
+	await wait_anim()
 	print("EMBER_UI_PASS")
 	quit()
