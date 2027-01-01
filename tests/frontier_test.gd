@@ -10,6 +10,7 @@ func check(ok:bool,msg:String):
 		printerr("FAIL: "+msg)
 func prepare(r:int=0):
 	var c=C.new()
+	c.initiative_mode=false
 	if r>=1:c.defeated.append(3)
 	if r>=2:c.defeated.append(7)
 	if r>=3:
@@ -46,9 +47,11 @@ func _initialize():
 		c.position=C.point(F.site(first+1).pos)
 		check(c.discover_frontier(first+1,true) and not c.discover_frontier(first+1,true),"risk event only once")
 		var copy=C.new()
+		copy.initiative_mode=false
 		check(copy.restore(JSON.parse_string(JSON.stringify(c.snapshot()))) and copy.snapshot()==c.snapshot(),"roundtrip realm "+str(r))
 		check(not c.begin_frontier((first+8)%F.TOTAL),"wrong region blocked")
 	var c=C.new()
+	c.initiative_mode=false
 	c.position=C.point(F.group(0).pos)
 	check(c.begin_frontier(0) and c.foe_hp.size()==2,"group starts")
 	var prev:int=c.enemy_hp
@@ -66,12 +69,14 @@ func _initialize():
 	check(c.take_action(1,0) and c.battle<0 and c.frontier_defeated.has(0),"win only after both")
 	check(c.gold==gold+F.group(0).gold and not c.begin_frontier(0),"single reward")
 	var archer=C.new()
+	archer.initiative_mode=false
 	archer.party=[0,1];archer.position=C.point(F.group(1).pos);archer.begin_frontier(1)
 	archer.turn=2
 	var front:int=archer.hp[0];var rear:int=archer.hp[1]
 	archer.group_counter(archer.alive_heroes())
 	check(archer.hp[0]==front and archer.hp[1]<rear,"archer attacks rear")
 	var healer=C.new()
+	healer.initiative_mode=false
 	healer.position=C.point(F.group(2).pos);healer.begin_frontier(2);healer.turn=1
 	healer.foe_hp[1]=maxi(1,healer.foe_hp[1]-40)
 	var wound:int=healer.foe_hp[1]
@@ -84,6 +89,7 @@ func _initialize():
 	check(c.task_pin(4) and not c.task_target(4).done,"frontier task pin")
 	# Actual balanced early group using the default party, not boosted health.
 	var real=C.new()
+	real.initiative_mode=false
 	real.position=C.point(F.group(0).pos);real.begin_frontier(0)
 	for j in range(120):
 		if real.battle<0:break

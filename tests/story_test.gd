@@ -1,6 +1,7 @@
 extends SceneTree
 const C=preload("res://scripts/campaign.gd")
 const S=preload("res://scripts/story_data.gd")
+const AI=preload("res://scripts/tactical_ai.gd")
 var checks:int=0
 var failures:int=0
 func check(ok:bool,msg:String):
@@ -13,19 +14,10 @@ func fight(c,i:int)->bool:
 	if not c.begin(i):return false
 	for j in range(600):
 		if c.battle<0:break
-		var selected:int=-1
-		var best:float=-1
-		for hero in c.party:
-			if not c.can_act(hero):continue
-			var score:float=c.attack(hero)
-			if c.can_use_action(hero,1):score+=30 if hero in [0,2,5,6] else 20
-			if c.can_use_action(hero,2):score+=25
-			if score>best:
-				best=score
-				selected=hero
-		if selected<0:break
-		var kind:int=2 if c.can_use_action(selected,2) else 1 if c.can_use_action(selected,1) else 0
-		c.take_action(selected,kind)
+		if c.enemy_due():c.take_enemy_turn();continue
+		var choice:Dictionary=AI.choose(c)
+		if choice.is_empty():break
+		c.take_action(choice.hero,choice.kind)
 	return c.defeated.has(i)
 func invest(c):
 	for i in c.party:
@@ -53,11 +45,12 @@ func play_branch(branch:int):
 		for i in range(region*4,region*4+4):
 			c.position=C.point(C.DISCOVERIES[i].pos)
 			check(c.discover(i),"discover "+str(i))
+		c.travel(0)
 		for i in range(3,10):
 			c.recruit(i)
-		if region==1 and c.owned.has(6) and c.party.has(4):
-			c.toggle_party(4)
-			c.toggle_party(6)
+		if region==1 and c.owned.has(7):c.swap_party(1,7)
+		if region==2 and c.owned.has(8):c.swap_party(3,8)
+		c.travel(region)
 		if region==3:
 			c.position=C.point(C.ENEMIES[15].pos)
 			check(not c.begin(15),"boss gate needs guards")

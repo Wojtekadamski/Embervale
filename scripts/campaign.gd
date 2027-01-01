@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 12
+const VERSION = 13
+const PARTY_CAP=4
 const Frontier=preload("res://scripts/frontier_data.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
@@ -332,6 +333,11 @@ var auto_skills:bool=true # Legacy regression-only preference.
 var auto_battle:bool=false
 var battle_fast:bool=false
 var simulation:bool=false
+var initiative_mode:bool=true # Production battles use SPD; old simulations retain a regression path.
+var initiative_order:Array=[]
+var initiative_index:int=0
+const ENEMY_UNIT_OFFSET:int=100
+const BASE_SPEED=[56,76,61,55,66,48,59,84,64,69]
 var last_action_hp:Array=[]
 var last_final_hp:Array=[]
 var last_foe_after_action:Array=[]
@@ -384,8 +390,119 @@ func alive_heroes()->Array:
 func next_budget()->int:
 	return maxi(1,alive_heroes().size()-int(Tactics.DIFFICULTIES[difficulty].speed))
 
+func hero_speed(i:int)->int:
+	var speed:int=BASE_SPEED[i]+3*attribute(i,1)
+	var w:int=equipment[i*3]
+	var a:int=equipment[i*3+1]
+	if w in [1,3]:speed+=5
+	if w in [4,5]:speed-=3
+	if a in [7,8,9,10]:speed-=4+int(Loot.ITEMS[a].rarity)
+	return maxi(10,speed)
+
+func foe_speed(j:int)->int:
+	var e:Dictionary=group_foe(j) if frontier_active() else enemy_data(battle)
+	var speed:int={"flank":77,"guard":46,"heal":60,"cleave":57,"frost":64,"blizzard":65,"inferno":58,"tide":63,"drain":66,"normal":62}.get(e.pattern,60)
+	speed+=int(Tactics.DIFFICULTIES[difficulty].speed)*5
+	var slow:int=status("slow") if not frontier_active() or j==foe_target else int(foe_effects[j].get("slow",[0,0])[1])
+	return maxi(10,speed-mini(25,slow))
+
+func current_unit()->int:
+	return int(initiative_order[initiative_index]) if battle>=0 and initiative_index>=0 and initiative_index<initiative_order.size() else -1
+
+func enemy_due()->bool:
+	return initiative_mode and current_unit()>=ENEMY_UNIT_OFFSET
+
+func unit_alive(unit_id:int)->bool:
+	if unit_id<ENEMY_UNIT_OFFSET:return unit_id>=0 and unit_id<HEROES.size() and party.has(unit_id) and hp[unit_id]>0
+	var j:int=unit_id-ENEMY_UNIT_OFFSET
+	return j>=0 and j<foe_hp.size() and foe_hp[j]>0 if frontier_active() else j==0 and enemy_hp>0
+
+func unit_speed(unit_id:int)->int:
+	return hero_speed(unit_id) if unit_id<ENEMY_UNIT_OFFSET else foe_speed(unit_id-ENEMY_UNIT_OFFSET)
+
+func unit_name(unit_id:int)->String:
+	if unit_id<0:return ""
+	if unit_id<ENEMY_UNIT_OFFSET:return HEROES[unit_id].name
+	return group_foe(unit_id-ENEMY_UNIT_OFFSET).name if frontier_active() else enemy_data(battle).name
+
+func prepare_initiative():
+	initiative_order=[]
+	initiative_index=0
+	if not initiative_mode or battle<0:return
+	if frontier_active():save_foe_effects()
+	for i in alive_heroes():initiative_order.append(i)
+	for j in (live_foes() if frontier_active() else [0]):initiative_order.append(ENEMY_UNIT_OFFSET+j)
+	initiative_order.sort_custom(func(a,b):
+		var x:int=unit_speed(a)
+		var y:int=unit_speed(b)
+		return a<b if x==y else x>y)
+
+func advance_initiative():
+	if battle<0:return
+	initiative_index+=1
+	while initiative_index<initiative_order.size() and not unit_alive(initiative_order[initiative_index]):initiative_index+=1
+	if initiative_index<initiative_order.size():return
+	# All surviving units had exactly one scheduled turn. Status damage, healing and duration ticks happen once here.
+	turn+=1
+	actions_in_round=0
+	if frontier_active():
+		if group_dots():return
+	else:
+		var dot:int=status("burn")+status("bleed")+status("poison")
+		last_damage+=dot
+		if hit_selected(dot,enemy_data(battle)):return
+	party_round_passives(alive_heroes())
+	if frontier_active():group_expire()
+	else:expire_statuses()
+	prepare_initiative()
+
+func take_enemy_turn()->bool:
+	if battle<0 or not enemy_due():return false
+	var j:int=current_unit()-ENEMY_UNIT_OFFSET
+	var before_target:int=foe_target
+	last_casts.clear()
+	last_weapon=-1
+	last_actor=-1
+	last_counter=true
+	last_critical=false
+	last_hit=0
+	last_damage=0
+	counter_damage.clear()
+	counter_foe_id=j
+	counter_healed_foe=-1
+	last_action_hp=hp.duplicate()
+	last_final_hp=[]
+	if frontier_active():select_foe(j)
+	var e:Dictionary=group_foe(j) if frontier_active() else enemy_data(battle)
+	counter_pattern=String(e.pattern)
+	# Every living opponent acts. Individual group strikes are tuned to avoid multiplying the old group counter by 3.
+	if frontier_active():e.atk=roundi(e.atk*(.67 if foe_hp.size()==2 else .53))
+	var previous_turn:int=turn
+	turn+=1
+	var healed:bool=false
+	if frontier_active() and e.pattern=="heal":
+		var weakest:int=-1
+		var ratio:float=1.0
+		for i in live_foes():
+			var frac:float=float(foe_hp[i])/group_foe(i).hp
+			if frac<ratio:ratio=frac;weakest=i
+		if weakest>=0:
+			foe_hp[weakest]=mini(int(group_foe(weakest).hp),int(foe_hp[weakest])+roundi(e.atk*.75)+8)
+			enemy_hp=foe_hp[foe_target]
+			counter_healed_foe=weakest
+			healed=true
+	var pattern:String=" • leczenie" if healed else enemy_response(e,alive_heroes(),false)
+	turn=previous_turn
+	if battle<0:return true
+	if frontier_active() and foe_hp[before_target]>0:select_foe(before_target)
+	result=e.name+(" • leczy sojusznika" if healed else " • "+str(last_hit)+" obr."+pattern)
+	advance_initiative()
+	if last_final_hp.is_empty():last_final_hp=hp.duplicate()
+	return true
+
 func can_act(i:int)->bool:
 	if battle<0 or i<0 or i>=HEROES.size() or not party.has(i) or hp[i]<=0:return false
+	if initiative_mode:return current_unit()==i
 	return i!=last_actor or alive_heroes().size()==1
 
 func weapon_skill(i:int)->Dictionary:
@@ -487,7 +604,8 @@ func begin_frontier(i:int)->bool:
 		foe_effects.append({})
 	foe_target=0
 	enemy_hp=foe_hp[0]
-	result="Wrogi oddział • wybierz cel"
+	result="Wrogi oddział • inicjatywa"
+	prepare_initiative()
 	return true
 
 var frontier_event:String=""
@@ -600,16 +718,22 @@ func group_expire():
 
 func tactical_copy():
 	var c=get_script().new()
-	for key in ["gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","result"]:
+	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","result"]:
 		c.set(key,get(key))
-	for key in ["building_levels","party","owned","gear","talents","vitality","research","hp","attributes","equipment","item_counts","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+	for key in ["building_levels","party","owned","gear","talents","vitality","research","hp","attributes","equipment","item_counts","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
 		c.set(key,get(key).duplicate(true))
 	c.simulation=true
 	return c
 
 func enemy_intent()->String:
 	if battle<0:return ""
-	var e:Dictionary=group_foe(counter_foe(turn+1)) if frontier_active() else enemy_data(battle)
+	var incoming:int=counter_foe(turn+1) if frontier_active() else 0
+	if initiative_mode and frontier_active():
+		for k in range(initiative_index,initiative_order.size()):
+			if initiative_order[k]>=ENEMY_UNIT_OFFSET and unit_alive(initiative_order[k]):
+				incoming=initiative_order[k]-ENEMY_UNIT_OFFSET
+				break
+	var e:Dictionary=group_foe(incoming) if frontier_active() else enemy_data(battle)
 	var n:int=turn+1
 	if e.pattern=="flank":return "Łucznik • atak na ostatnią linię"
 	if e.pattern=="heal":return "Kapłan • leczy rannego lub atakuje"
@@ -680,6 +804,10 @@ func take_action(i:int,kind:int)->bool:
 	for j in HEROES.size():
 		if cooldowns[j]>0 and not (kind==1 and i==j):cooldowns[j]-=1
 		if weapon_cooldowns[j]>0 and not (kind==2 and i==j):weapon_cooldowns[j]-=1
+	if initiative_mode:
+		advance_initiative()
+		if last_final_hp.is_empty():last_final_hp=hp.duplicate()
+		return true
 	if actions_in_round>=action_budget:
 		turn+=1
 		actions_in_round=0
@@ -708,6 +836,8 @@ var last_damage:int=0
 var last_hit:int=0
 
 func reset_combat():
+	initiative_order.clear()
+	initiative_index=0
 	last_action_hp=[]
 	last_final_hp=[]
 	counter_damage.clear()
@@ -869,29 +999,38 @@ func travel(i:int)->bool:
 func recruit_cost(i:int)->int:
 	return maxi(15,int(HEROES[i].cost)-(int(building_levels[4])-1)*10)
 
+func at_settlement()->bool:
+	return battle<0 and dungeon<0 and region==0 and position.distance_to(Vector2(4,4))<=5.2
+
 func recruit(i:int)->bool:
-	if i<0 or i>=HEROES.size() or owned.has(i) or int(HEROES[i].region)>highest_region() or battle>=0:
-		return false
-	var c:int=recruit_cost(i)
-	if gold<c:return false
-	gold-=c
+	if not at_settlement() or i<0 or i>=HEROES.size() or owned.has(i) or HEROES[i].region>highest_region():return false
+	var cost:int=recruit_cost(i)
+	if gold<cost:return false
+	gold-=cost
 	owned.append(i)
-	if party.size()<6:party.append(i)
 	hp[i]=max_hp(i)
+	if party.size()<PARTY_CAP:party.append(i)
 	return true
 
 func toggle_party(i:int)->bool:
-	if battle>=0 or not owned.has(i):return false
+	if not at_settlement() or not owned.has(i):return false
 	if party.has(i):
 		if party.size()==1:return false
+		if hp[i]>0 and party.filter(func(n):return hp[n]>0).size()==1:return false
 		party.erase(i)
 	else:
-		if party.size()>=6:return false
+		if party.size()>=PARTY_CAP:return false
 		party.append(i)
 	return true
 
+func swap_party(slot:int,hero:int)->bool:
+	if not at_settlement() or slot<0 or slot>=party.size() or not owned.has(hero) or party.has(hero):return false
+	if hp[hero]<=0 and party.filter(func(n):return hp[n]>0).size()==1 and hp[party[slot]]>0:return false
+	party[slot]=hero
+	return true
+
 func front(i:int)->bool:
-	if battle>=0 or not party.has(i) or party[0]==i:return false
+	if not at_settlement() or not party.has(i) or party[0]==i:return false
 	party.erase(i)
 	party.push_front(i)
 	return true
@@ -983,6 +1122,7 @@ func begin(i:int)->bool:
 	turn=0
 	reset_combat()
 	result="Do boju!"
+	prepare_initiative()
 	return true
 
 func dungeon_unlocked(i:int)->bool:
@@ -1035,6 +1175,7 @@ func begin_dungeon(i:int)->bool:
 	last_loot=-1
 	reset_combat()
 	result="Do boju!"
+	prepare_initiative()
 	return true
 
 func open_chest(i:int)->bool:
@@ -1130,7 +1271,7 @@ func fight_round()->String:
 	result="Runda %d · %d obr.%s"%[turn,damage,pattern]
 	return result
 
-func enemy_response(e:Dictionary,alive:Array)->String:
+func enemy_response(e:Dictionary,alive:Array,round_passives:bool=true)->String:
 	var before_hp:Array=hp.duplicate()
 	counter_pattern=String(e.pattern)
 	if not frontier_active():counter_foe_id=0
@@ -1165,6 +1306,14 @@ func enemy_response(e:Dictionary,alive:Array)->String:
 	counter_damage.clear()
 	for i in alive:
 		if hp[i]<before_hp[i]:counter_damage[i]=int(before_hp[i])-int(hp[i])
+	if party.all(func(i):return hp[i]<=0):
+		lose()
+		return pattern
+	if round_passives:party_round_passives(alive)
+	hit_selected(effect_power(target,"thorns"),e)
+	return pattern
+
+func party_round_passives(alive:Array):
 	if alive.has(2) and hp[2]>0 and turn%2==0:
 		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4+effect_power(2,"healing")+3*attribute(2,4))
 	if alive.has(5) and hp[5]>0 and turn%3==0:
@@ -1172,14 +1321,9 @@ func enemy_response(e:Dictionary,alive:Array)->String:
 			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4+effect_power(5,"healing")+3*attribute(5,4))
 	if alive.has(6) and hp[6]>0 and turn%2==0:
 		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4+effect_power(6,"healing")+3*attribute(6,4))
-	if party.all(func(i): return hp[i]<=0):
-		lose()
-		return pattern
 	if status("renew")>0:heal_weakest(alive,status("renew"))
 	for i in alive:
 		if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+effect_power(i,"regen"))
-	hit_selected(effect_power(target,"thorns"),e)
-	return pattern
 
 func heal_weakest(alive:Array,amount:int):
 	var best:int=-1
@@ -1481,6 +1625,18 @@ func restore(original:Dictionary)->bool:
 		data.auto_battle=false
 		data.battle_fast=false
 		data.version=12
+	if data.get("version")==12:
+		if not valid_ids(data.get("party"),HEROES.size(),6):return false
+		if data.party.size()>PARTY_CAP:
+			var former:Array=data.party.duplicate()
+			data.party.resize(PARTY_CAP)
+			if not legacy and data.get("hp") is Array and data.hp.size()==HEROES.size() and data.hp.all(func(n):return typeof(n) in [TYPE_INT,TYPE_FLOAT] and is_finite(float(n))):
+				if not data.party.any(func(i):return data.hp[int(i)]>0):
+					for i in former.slice(PARTY_CAP):
+						if data.hp[int(i)]>0:
+							data.party[PARTY_CAP-1]=i
+							break
+		data.version=13
 	if data.get("version")!=VERSION:return false
 	if not data.get("auto_battle",false) is bool or not data.get("battle_fast",false) is bool:return false
 	if not valid_ids(data.get("explored_chunks"),4*Frontier.CHUNKS*Frontier.CHUNKS,4*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),196,196):return false
@@ -1518,7 +1674,7 @@ func restore(original:Dictionary)->bool:
 	for item in data.pos:
 		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(item)) or item<0 or item>Frontier.SIZE-1:return false
 	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),4,0,2):return false
-	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()],["dungeon_defeated",Dungeon.ENEMIES.size(),Dungeon.ENEMIES.size()],["dungeon_chests",Dungeon.CHESTS.size(),Dungeon.CHESTS.size()],["dungeon_traps",Dungeon.TRAPS.size(),Dungeon.TRAPS.size()]]:
+	for entry in [["party",HEROES.size(),PARTY_CAP],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()],["dungeon_defeated",Dungeon.ENEMIES.size(),Dungeon.ENEMIES.size()],["dungeon_chests",Dungeon.CHESTS.size(),Dungeon.CHESTS.size()],["dungeon_traps",Dungeon.TRAPS.size(),Dungeon.TRAPS.size()]]:
 		if not valid_ids(data.get(entry[0]),entry[1],entry[2]):return false
 	for i in Chronicle.TALES.size():
 		if data.tale_choices[i]>=0 and (not data.discovered.map(func(n):return int(n)).has(Chronicle.TALES[i].site) or (i%2==1 and data.tale_choices[i-1]<0)):return false

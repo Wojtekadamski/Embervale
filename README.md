@@ -2,6 +2,14 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.6.0-alpha — Inicjatywa i czteroosobowa drużyna
+
+- Każda żywa jednostka (bohater i każdy z wrogów w oddziale) ma jedną własną turę w rundzie. Kolejka ustalana na początku rundy malejąco według **SPD**, remisy są stabilne. Polegli są pomijani. Wróg wykonuje swoją turę automatycznie, gracz w swojej wybiera atak i cel, a AUTO symuluje również nadchodzące tury wrogów. Nie ma już ręcznego wyboru kolejnego atakującego bohatera; efekty i leczenie cykliczne kończą się raz na rundę, nie przy każdym kontrataku.
+- SPD zależy od klasy (np. łotrzyk 84, łuczniczka 76, strażnik 56, paladynka 48), Zręczność dodaje +3 SPD za punkt; lekki łuk / sztylet +5, ciężka broń −3, ciężki pancerz obniża szybkość. Zręczność nadal wpływa także na wcześniejsze premie. Szybkość wroga zależy od roli, trudności i spowolnienia. Na arenie widoczna kolejka i SPD.
+- Zamiast jednego wspólnego kontrataku wszystkie żywe jednostki wrogiej grupy działają niezależnie (łucznik atakuje tył, kapłan może leczyć). Dostosowane indywidualne obrażenia grup do 2–3 tur wroga; ograniczenie do czterech bohaterów i pełna kampania normalna testowane bez sztucznych dopłat do zasobów.
+- **Drużyna maksymalnie 4 aktywnych bohaterów.** Menu Drużyna otwiera podgląd czterech slotów, SPD/ATK/HP i całej rezerwy. W osadzie wybierz osobę z rezerwy, następnie Podmień/Dodaj; zmiana szyku, dobieranie do zespołu i rekrutacja wyłącznie w osadzie. Poza osadą podgląd pozostaje dostępny, ale wymiana jest zablokowana.
+- Zapis v13 migruje v1–12. Wcześniejsza grupa 5–6 osób zachowuje do czterech aktywnych (co najmniej jednego żywego), pozostali trafiają do rezerwy. Wszystkie odblokowane postacie, atrybuty, talenty, przedmioty i postęp pozostają. Testy osobnych tur siedmiu jednostek, sortowania SPD, pomijania poległych, blokady zmiany składu, zapisu, AUTO i realnych dwóch ścieżek kampanii na normalnej trudności.
+
 ## 1.5.0-alpha — Sztuka starcia i taktyczne AUTO
 
 - Osobne animacje przygotowania, lotu pocisku, doskoku, trafienia, odrzutu i kontrataku; efekty cięć, strzał, ognia, lodu, trucizny, cienia, leczenia, osłony i wzmocnienia. Bossowie mają wyraźne fazy kontrataku, fale i obrażenia poszczególnych bohaterów. Paski HP zmieniają się w kolejności animowanych zdarzeń; ekran zwycięstwa czeka na zakończenie efektu. Grafika wykorzystuje własne sprite'y i rysowane w kodzie efekty, bez pożyczonych assetów.
@@ -155,6 +163,8 @@ godot --headless --script tests/tactics_test.gd
 godot --headless --script tests/frontier_test.gd
 godot --headless --script tests/expansion_test.gd
 godot --headless --script tests/ai_test.gd
+godot --headless --script tests/initiative_test.gd
+XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/initiative_ui.gd
 godot --headless --script tests/update_backup_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
@@ -175,7 +185,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 10. [x] Większe mapy 60×60, zróżnicowane grupy wrogów, elity, minibossowie i eksploracja (1.3.0).
 11. [x] 200×200, fragmenty mapy i mgła wojny, cztery większe lochy (1.4.0).
 12. [x] Animacje starć i taktyczne AUTO (1.5.0).
-13. [ ] Inicjatywa SPD i własne tury wszystkich żywych jednostek.
+13. [x] Inicjatywa SPD, osobne tury wszystkich jednostek i czteroosobowa drużyna zarządzana w osadzie (1.6.0).
 14. [ ] Kolejne krainy.
 15. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 

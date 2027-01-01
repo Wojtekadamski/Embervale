@@ -57,6 +57,7 @@ var backup_candidate
 var backup_dialog:FileDialog
 var roster_page:int=0
 var selected_hero:int=0
+var selected_reserve:int=-1
 var selected_fighter:int=-1
 var arena_id:int=-1
 var approaching_npc:bool=false
@@ -175,13 +176,23 @@ func _process(dt):
 		return
 	if state.battle>=0:
 		is_walking=false
-		if arena_id!=state.battle or state.action_count==0 and selected_fighter<0:
+		if arena_id!=state.battle:
 			arena_id=state.battle
 			selected_fighter=-1
 			modal=""
 			flash=0
 			auto_delay=.38
-		if not state.can_act(selected_fighter):
+		if state.initiative_mode:
+			var current:int=state.current_unit()
+			selected_fighter=current if current>=0 and current<state.ENEMY_UNIT_OFFSET else -1
+			if state.enemy_due():
+				auto_delay-=dt
+				if auto_delay<=0:
+					perform_enemy_animation()
+					auto_delay=.20
+				queue_redraw()
+				return
+		elif not state.can_act(selected_fighter):
 			for i in state.party:
 				if state.can_act(i):
 					selected_fighter=i
@@ -773,9 +784,10 @@ func arena_foe_pos(target:int,count:int)->Vector2:
 
 func arena_value(before:int,mid:int,after:int)->int:
 	if arena_anim.is_empty():return after
-	if arena_time<.36:return roundi(lerpf(before,mid,FX.smoothstep01((arena_time-.24)/.12)))
-	if arena_time<.84:return mid
-	return roundi(lerpf(mid,after,FX.smoothstep01((arena_time-.84)/.18)))
+	var t:float=arena_time+(.45 if arena_anim.get("enemy_only",false) else 0.0)
+	if t<.36:return roundi(lerpf(before,mid,FX.smoothstep01((t-.24)/.12)))
+	if t<.84:return mid
+	return roundi(lerpf(mid,after,FX.smoothstep01((t-.84)/.18)))
 
 func shown_hero_hp(i:int)->int:
 	if arena_anim.is_empty():return state.hp[i]
@@ -792,31 +804,32 @@ func draw_actor_fx(group:bool,count:int):
 	var aim:Vector2=arena_foe_pos(a.target,count if group else 0)
 	var style:String=a.style
 	var color:Color=FX.color_for(style)
-	var t:float=arena_time
-	if t<.24:
-		FX.glow(self,origin,22,color,FX.smoothstep01(t/.24))
-		FX.aura(self,origin,style,clampf(t/.24,0,1))
-	if t>=.10 and t<.39:
-		var progress:float=clampf((t-.10)/.29,0,1)
-		if FX.melee(style):
-			var p:Vector2=origin.lerp(aim+Vector2(-28,17),FX.smoothstep01(progress))+Vector2(0,-sin(progress*PI)*64)
-			unit(p+Vector2(0,40),a.actor,0,false,1.08,1.0)
-		else:
-			FX.projectile(self,origin,aim,style,progress)
-	if t>=.36 and t<.72:
-		var impact:float=(t-.36)/.36
-		if FX.melee(style):FX.slash(self,aim,color,impact,a.kind!=0)
-		else:FX.burst(self,aim,color,impact,53 if a.kind!=0 else 34)
-		centered("−"+str(a.damage)+(" KRYT!" if a.critical else ""),Rect2(aim+Vector2(-88,-70-impact*37),Vector2(176,42)),25,color)
-		for hero in state.party:
-			var gain:int=int(a.action_hp[hero])-int(a.before_hp[hero])
-			if gain>0:
-				var hp_pos:Vector2=arena_hero_pos(hero)
-				FX.aura(self,hp_pos,"heal",impact)
-				centered("+"+str(gain),Rect2(hp_pos+Vector2(-40,-45-impact*20),Vector2(80,30)),18,Color("#a3efbf"))
-		if style in ["shield","hymn","root"]:
+	var t:float=arena_time+(.45 if a.get("enemy_only",false) else 0.0)
+	if not a.get("enemy_only",false):
+		if t<.24:
+			FX.glow(self,origin,22,color,FX.smoothstep01(t/.24))
+			FX.aura(self,origin,style,clampf(t/.24,0,1))
+		if t>=.10 and t<.39:
+			var progress:float=clampf((t-.10)/.29,0,1)
+			if FX.melee(style):
+				var p:Vector2=origin.lerp(aim+Vector2(-28,17),FX.smoothstep01(progress))+Vector2(0,-sin(progress*PI)*64)
+				unit(p+Vector2(0,40),a.actor,0,false,1.08,1.0)
+			else:
+				FX.projectile(self,origin,aim,style,progress)
+		if t>=.36 and t<.72:
+			var impact:float=(t-.36)/.36
+			if FX.melee(style):FX.slash(self,aim,color,impact,a.kind!=0)
+			else:FX.burst(self,aim,color,impact,53 if a.kind!=0 else 34)
+			centered("−"+str(a.damage)+(" KRYT!" if a.critical else ""),Rect2(aim+Vector2(-88,-70-impact*37),Vector2(176,42)),25,color)
 			for hero in state.party:
-				if a.before_hp[hero]>0:FX.aura(self,arena_hero_pos(hero),style,impact)
+				var gain:int=int(a.action_hp[hero])-int(a.before_hp[hero])
+				if gain>0:
+					var hp_pos:Vector2=arena_hero_pos(hero)
+					FX.aura(self,hp_pos,"heal",impact)
+					centered("+"+str(gain),Rect2(hp_pos+Vector2(-40,-45-impact*20),Vector2(80,30)),18,Color("#a3efbf"))
+			if style in ["shield","hymn","root"]:
+				for hero in state.party:
+					if a.before_hp[hero]>0:FX.aura(self,arena_hero_pos(hero),style,impact)
 	if not a.counter:return
 	var enemy_origin:Vector2=arena_foe_pos(maxi(0,a.counter_foe),count if group else 0)
 	var counter_style:String=a.counter_pattern
@@ -844,6 +857,7 @@ func draw_actor_fx(group:bool,count:int):
 
 func draw_arena():
 	var animating:bool=not arena_anim.is_empty()
+	var visual_time:float=arena_time+(.45 if arena_anim.get("enemy_only",false) else 0.0)
 	var display_battle:int=int(arena_anim.battle) if animating else state.battle
 	var group:bool=bool(arena_anim.group) if animating else state.frontier_active()
 	var e:Dictionary=arena_anim.enemy if animating else state.enemy_data(state.battle)
@@ -874,8 +888,18 @@ func draw_arena():
 	centered((e.name+" • " if group else "")+"%d / %d HP"%[display_hp,e.hp],Rect2(730,57,515,30),18)
 	hpbar(Vector2(731,91),510,float(display_hp)/e.hp,Color("#de736e"))
 	box(Rect2(27,128,672,420),Color("#1d1b25e8"),GOLD,22)
-	heading("Taktyczne AUTO" if state.auto_battle else "Wybierz bohatera",Vector2(48,160),21,GOLD)
-	txt("Front przyjmuje ciosy • nie atakuj dwa razy pod rząd",Vector2(48,184),14)
+	var current:int=state.current_unit()
+	var heading_text:String="Taktyczne AUTO" if state.auto_battle else "Wybierz bohatera"
+	if state.initiative_mode:
+		heading_text="Tura: "+(state.unit_name(current) if current>=0 and state.battle>=0 else "starcie zakończone")
+	heading(heading_text,Vector2(48,160),20,GOLD)
+	if state.initiative_mode and state.battle>=0:
+		var upcoming:Array=[]
+		for j in range(state.initiative_index,mini(state.initiative_index+5,state.initiative_order.size())):
+			var id:int=state.initiative_order[j]
+			if state.unit_alive(id):upcoming.append((Campaign.HEROES[id].name if id<state.ENEMY_UNIT_OFFSET else "Wróg "+str(id-state.ENEMY_UNIT_OFFSET+1))+" "+str(state.unit_speed(id)))
+		txt("SPD: "+" → ".join(upcoming),Vector2(48,184),13)
+	else:txt("Front przyjmuje ciosy • wybierz zdolność i cel",Vector2(48,184),14)
 	for j in state.party.size():
 		var i:int=state.party[j]
 		var x:float=45+(j%3)*214
@@ -886,11 +910,11 @@ func draw_arena():
 		box(Rect2(x,y,204,158),Color("#503a3c") if picked else Color("#2d2934"),GOLD if picked else Color("#58605f") if active else Color("#514650"),16)
 		medallion(Vector2(x+45,y+59),34,picked)
 		var recoil:float=0
-		if animating and arena_anim.counter_damage.has(i) and arena_time>=1.04:recoil=sin((arena_time-1.04)*24)*5
+		if animating and arena_anim.counter_damage.has(i) and arena_time+(.45 if arena_anim.get("enemy_only",false) else 0.0)>=1.04:recoil=sin((arena_time-1.04)*24)*5
 		unit(Vector2(x+45+recoil,y+91),i,0,false,.76,1.0)
 		txt(Campaign.HEROES[i].name,Vector2(x+86,y+30),18,GOLD if active else Color("#9c98a0"))
 		txt("ATK "+str(state.attack(i)),Vector2(x+86,y+54),15)
-		txt("OBR "+str(state.defense(i)),Vector2(x+86,y+76),14)
+		txt("OBR "+str(state.defense(i))+"  SPD "+str(state.hero_speed(i)),Vector2(x+79,y+76),12)
 		hpbar(Vector2(x+12,y+108),180,float(display_hero_hp)/state.max_hp(i))
 		centered("%d / %d HP"%[display_hero_hp,state.max_hp(i)],Rect2(x+10,y+116,184,22),13)
 		centered("Poległ" if display_hero_hp<=0 else "ATAKUJE" if animating and picked else "Odpoczywa" if not active else "WYBRANY" if picked else "Gotowy",Rect2(x+10,y+134,184,21),13,GOLD if active else Color("#b09da9"))
@@ -910,10 +934,10 @@ func draw_arena():
 			var center_p:Vector2=Vector2(x+w/2,305)
 			var recoil:float=0.0
 			if animating and n==chosen_target and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*8
-			if animating and n==arena_anim.counter_foe and arena_time>=.58 and arena_time<1.10:recoil-=sin((arena_time-.58)/.52*PI)*23
+			if animating and n==arena_anim.counter_foe and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*23
 			unit(center_p+Vector2(recoil,0),f.art,0,true,1.10,-1.0)
 			if not alive:draw_rect(Rect2(x,125,w,278),Color(0,0,0,.62))
-			centered(str(n+1)+" • "+("CEL" if selected else "ŻYJE" if alive else "POKONANY"),Rect2(x+2,130,w-4,38),14,GOLD)
+			centered(str(n+1)+" • "+("CEL" if selected else "ŻYJE" if alive else "POKONANY")+(" / SPD "+str(state.foe_speed(n)) if state.initiative_mode and state.battle>=0 and alive else ""),Rect2(x+2,130,w-4,38),12,GOLD)
 			wrapped(f.name,Vector2(x+8,327),int(w-16),13)
 			hpbar(Vector2(x+9,363),w-18,float(shown)/f.hp,Color("#de736e"))
 			centered("%d/%d HP"%[shown,f.hp],Rect2(x+2,373,w-4,25),14)
@@ -924,7 +948,7 @@ func draw_arena():
 		var bob:float=roundf(sin(clock*2)*4)
 		var recoil:float=0
 		if animating and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*14
-		if animating and arena_anim.counter and arena_time>=.58 and arena_time<1.10:recoil-=sin((arena_time-.58)/.52*PI)*64
+		if animating and arena_anim.counter and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*64
 		var art_pos:Vector2=enemy_pos+Vector2(recoil,0)
 		if Dungeon.is_battle(display_battle):
 			art(DUN_ENEMY_ART,Dungeon.art_index(Dungeon.from_battle(display_battle)),art_pos+Vector2(0,bob),3.7,-1.0)
@@ -932,7 +956,8 @@ func draw_arena():
 			unit(art_pos,display_battle,bob,true,2.4,-1.0)
 	var label:String=arena_anim.intent if animating else state.enemy_intent()
 	box(Rect2(725,414,527,134),Color("#382a34f2"),Color("#b47e71"),19)
-	centered("Kontratak!" if animating and arena_anim.counter and arena_time>=.58 else "Akcja bohatera" if animating else "Wróg odpowie za %d akcji"%maxi(1,state.action_budget-state.actions_in_round),Rect2(740,423,497,34),20,GOLD)
+	var phase_label:String="Atak wroga!" if animating and arena_anim.get("enemy_only",false) else "Kontratak!" if animating and arena_anim.counter and arena_time>=.58 else "Akcja bohatera" if animating else ("Tura przeciwnika" if state.enemy_due() else "Wybierz akcję bieżącego bohatera") if state.initiative_mode else "Wróg odpowie za %d akcji"%maxi(1,state.action_budget-state.actions_in_round)
+	centered(phase_label,Rect2(740,423,497,34),20,GOLD)
 	centered(label,Rect2(740,461,497,31),18)
 	var labels:Array=[]
 	var translated={"burn":"Żar","bleed":"Krew","poison":"Trucizna","vulnerable":"Podatność","shield":"Tarcza","slow":"Spowoln.","renew":"Odnowa","rally":"Hymn"}
@@ -953,7 +978,7 @@ func draw_arena():
 		wrapped("Podstawowy cios. Ładuje zdolności.",Vector2(49,743),360,14)
 		wrapped(Skills.SKILLS[i].desc,Vector2(461,743),360,14)
 		wrapped("Załóż rzadką broń poza walką." if special.is_empty() else special.desc,Vector2(871,743),360,14)
-	centered("AUTO analizuje legalne akcje i następny ruch." if state.auto_battle else "Po każdej akcji zmienia się aktywny bohater.",Rect2(230,600,800,37),14,Color("#b0a7b3"))
+	centered("AUTO analizuje legalne akcje i następny ruch." if state.auto_battle else "Każda jednostka ma jedną turę na rundę; kolejność ustala SPD." if state.initiative_mode else "Po każdej akcji zmienia się aktywny bohater.",Rect2(230,600,800,37),14,Color("#b0a7b3"))
 
 func perform_battle_action(kind:int):
 	if not arena_anim.is_empty() or not state.can_use_action(selected_fighter,kind):return
@@ -979,10 +1004,35 @@ func perform_battle_action(kind:int):
 		"label":state.result,"intent":intent,"duration":1.30 if state.last_counter else .76}
 	arena_time=0
 	if state.battle>=0:
-		for i in state.party:
-			if state.can_act(i):selected_fighter=i;break
+		selected_fighter=state.current_unit() if state.initiative_mode and not state.enemy_due() else -1
+		if not state.initiative_mode:
+			for i in state.party:
+				if state.can_act(i):selected_fighter=i;break
 	else:
 		save_game()
+
+func perform_enemy_animation():
+	if not arena_anim.is_empty() or not state.enemy_due():return
+	var id:int=state.battle
+	var group:bool=state.frontier_active()
+	var target_id:int=state.foe_target if group else 0
+	var before_hp:Array=state.hp.duplicate()
+	var before_foes:Array=state.foe_hp.duplicate() if group else [state.enemy_hp]
+	var foes:Array=[]
+	if group:
+		for j in state.foe_hp.size():foes.append(state.group_foe(j))
+	var e:Dictionary=state.enemy_data(id)
+	var group_name:String=state.group_data().name if group else e.name
+	var intent:String=state.enemy_intent()
+	if not state.take_enemy_turn():return
+	arena_anim={"battle":id,"group":group,"group_name":group_name,"foes":foes,"target":target_id,"actor":-1,"enemy":e,
+		"style":state.counter_pattern,"kind":0,"before_hp":before_hp,"action_hp":before_hp.duplicate(),
+		"after_hp":state.last_final_hp.duplicate() if not state.last_final_hp.is_empty() else state.hp.duplicate(),
+		"before_foes":before_foes,"action_foes":before_foes.duplicate(),"after_foes":state.foe_hp.duplicate() if group else [state.enemy_hp],
+		"counter":true,"counter_foe":state.counter_foe_id,"counter_pattern":state.counter_pattern,"counter_damage":state.counter_damage.duplicate(),
+		"counter_healed":state.counter_healed_foe,"damage":state.last_damage,"critical":false,"label":state.result,"intent":intent,"duration":.86,"enemy_only":true}
+	arena_time=0
+	if state.battle<0:save_game()
 
 func finish_battle_animation():
 	arena_id=-1
@@ -1427,7 +1477,7 @@ func draw_hud():
 		button("auto_skills",Rect2(805,673,438,48),"Umiejętności: AUTO" if state.auto_skills else "Umiejętności: RĘCZNIE",true,true)
 		centered("Dotknij gotowej postaci (!) • użyje zdolności w rundzie",Rect2(805,730,438,38),14,PAPER)
 	else:
-		radial_button("party",Vector2(839,704),"Drużyna",4,true,true)
+		radial_button("formation",Vector2(839,704),"Drużyna",4,true,true)
 		radial_button("base",Vector2(1001,704),"Osada",5,state.dungeon<0)
 		radial_button("home",Vector2(1164,704),"Wyjście" if state.dungeon>=0 else "Powrót",6,true)
 	if toast_time>0:
@@ -1459,10 +1509,11 @@ func draw_modal():
 			heading("Witaj w Embervale",Vector2(234,167),31,GOLD)
 			txt("Ostatnia iskra",Vector2(234,224),25)
 			for j in 5:
-				txt(["Dolina zamilkła po pojawieniu się Strażnika Otchłani.","Odbuduj osadę i poprowadź drużynę przez lasy oraz ruiny.","Dotknij terenu, by przesunąć drużynę. Zasoby zbierasz z bliska.","Zbliż się do potwora — otworzy się osobna arena walki.","Wybieraj bohatera i atak lub włącz AUTO podczas starcia."][j],Vector2(234,278+j*45),20)
+				txt(["Dolina zamilkła po pojawieniu się Strażnika Otchłani.","Odbuduj osadę i poprowadź drużynę przez lasy oraz ruiny.","Dotknij terenu, by przesunąć drużynę. Zasoby zbierasz z bliska.","Zbliż się do potwora — otworzy się osobna arena walki.","Szybkość ustala tury. Wybierz atak i cel lub włącz AUTO."][j],Vector2(234,278+j*45),20)
 			button("close",Rect2(234,575,330,66),"Rozpocznij wyprawę",true,true)
 		"party":
-			heading("Drużyna • "+str(state.party.size())+"/6  ·  talenty "+str(state.points),Vector2(214,157),25,GOLD)
+			heading("Drużyna • "+str(state.party.size())+"/4  ·  talenty "+str(state.points),Vector2(214,157),25,GOLD)
+			button("formation",Rect2(710,110,264,44),"Podgląd drużyny",true,true)
 			txt("Bohaterowie "+str(roster_page*6+1)+"–"+str(mini(roster_page*6+6,Campaign.HEROES.size())),Vector2(214,190),17)
 			button("pageprev",Rect2(810,164,119,38),"Wstecz",roster_page>0)
 			button("pagenext",Rect2(940,164,128,38),"Dalej",roster_page*6+6<Campaign.HEROES.size())
@@ -1484,7 +1535,38 @@ func draw_modal():
 					var c:int=state.recruit_cost(i)
 					var unlocked:bool=h.region<=state.highest_region()
 					txt(h.skill,Vector2(x+12,y+82),14)
-					button("recruit:"+str(i),Rect2(x+12,y+93,396,36),"Rekrutuj • %d złota"%c if unlocked else "Odblokuj "+Campaign.REGIONS[h.region].name,state.gold>=c and unlocked,true)
+					button("recruit:"+str(i),Rect2(x+12,y+93,396,36),"Rekrutuj • %d złota"%c if unlocked and state.at_settlement() else "Wróć do osady" if unlocked else "Odblokuj "+Campaign.REGIONS[h.region].name,state.gold>=c and unlocked and state.at_settlement(),true)
+		"formation":
+			heading("Drużyna • "+str(state.party.size())+"/4",Vector2(214,157),27,GOLD)
+			button("party",Rect2(815,110,159,44),"Bohaterowie")
+			txt("Wybierz bohatera z rezerwy, potem miejsce aktywne." if state.at_settlement() else "Drużyna jest zablokowana do powrotu do osady.",Vector2(214,193),17,GOLD)
+			for j in state.PARTY_CAP:
+				var x:float=213+j*214
+				var i:int=state.party[j] if j<state.party.size() else -1
+				box(Rect2(x,209,204,182),Color("#322933"),GOLD if j==0 else Color("#887566"),16)
+				if i>=0:
+					unit(Vector2(x+49,309),i,0,false,.83)
+					txt(Campaign.HEROES[i].name,Vector2(x+85,239),18,GOLD)
+					txt("HP "+str(state.max_hp(i)),Vector2(x+85,265),14)
+					txt("ATK "+str(state.attack(i)),Vector2(x+85,287),14)
+					txt("SPD "+str(state.hero_speed(i)),Vector2(x+85,309),14)
+					centered("FRONT" if j==0 else "AKTYWNY",Rect2(x+5,312,194,24),13)
+				else:centered("Wolne miejsce",Rect2(x+8,236,190,89),17)
+				button("swap:"+str(j),Rect2(x+9,340,186,42),"Podmień" if i>=0 else "Dodaj",state.at_settlement() and selected_reserve>=0 and j<=state.party.size(),true)
+			heading("Rezerwa",Vector2(214,422),21,GOLD)
+			var reserves:Array=state.owned.filter(func(n):return not state.party.has(n))
+			if reserves.is_empty():txt("Brak rezerwy. Zrekrutuj bohaterów w osadzie.",Vector2(214,467),17)
+			for j in reserves.size():
+				var i:int=reserves[j]
+				var x:float=214+(j%5)*172
+				var y:float=435+floori(j/5.0)*100
+				box(Rect2(x,y,164,92),Color("#503a3c") if selected_reserve==i else Color("#322933"),GOLD if selected_reserve==i else Color("#887566"),12)
+				unit(Vector2(x+33,y+59),i,0,false,.51)
+				txt(Campaign.HEROES[i].name,Vector2(x+62,y+26),15,GOLD)
+				txt("SPD "+str(state.hero_speed(i)),Vector2(x+62,y+46),13)
+				button("reserve_pick:"+str(i),Rect2(x+8,y+56,148,30),"Wybrany" if selected_reserve==i else "Wybierz",state.at_settlement(),true)
+			if not state.at_settlement():button("home",Rect2(214,645,855,39),"Wróć do osady",true,true)
+			else:txt("Wyposażenie i talenty rezerwy pozostają zapisane.",Vector2(214,668),15)
 		"hero":
 			var i:int=selected_hero
 			var h:Dictionary=Campaign.HEROES[i]
@@ -1510,9 +1592,9 @@ func draw_modal():
 			button("vital:"+str(i),Rect2(869,391,184,70),"Rozwiń • 1 pkt",state.points>0 and state.talents[i]>0 and state.vitality[i]<3,true)
 			var c:int=20+int(state.gear[i])*20
 			button("inventory",Rect2(477,494,591,52),"Ekwipunek • broń / pancerz / amulet",true,true)
-			button("front:"+str(i),Rect2(477,558,284,58),"Ustaw na froncie",state.party.has(i) and state.party[0]!=i)
-			button("toggle:"+str(i),Rect2(773,558,295,58),"Do rezerwy" if state.party.has(i) else "Do drużyny",state.party.size()>1 if state.party.has(i) else state.party.size()<6)
-			txt("Front przyjmuje większość ataków. Rezerwa nie walczy.",Vector2(477,654),16,Color("#c3b6a2"))
+			button("front:"+str(i),Rect2(477,558,284,58),"Ustaw na froncie",state.at_settlement() and state.party.has(i) and state.party[0]!=i)
+			button("toggle:"+str(i),Rect2(773,558,295,58),"Do rezerwy" if state.party.has(i) else "Do drużyny",state.at_settlement() and (state.party.size()>1 if state.party.has(i) else state.party.size()<state.PARTY_CAP))
+			txt("Zmiana szyku i wymiana tylko w osadzie.",Vector2(477,654),16,Color("#c3b6a2"))
 		"attributes":
 			var hero:int=selected_hero
 			heading("Atrybuty • "+Campaign.HEROES[hero].name,Vector2(214,157),26,GOLD)
@@ -2022,7 +2104,7 @@ func draw_modal():
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Wybieraj bohaterów w walce, rozwijaj ich atrybuty i talenty.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.5.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Wybieraj bohaterów w walce, rozwijaj ich atrybuty i talenty.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.6.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -2162,6 +2244,9 @@ func action(id:String):
 		"vendorprev":vendor_page=maxi(0,vendor_page-1)
 		"vendornext":vendor_page=mini(1,vendor_page+1)
 		"party": modal="party"
+		"formation":
+			selected_reserve=-1
+			modal="formation"
 		"inventory":
 			selected_slot=0
 			modal="inventory"
@@ -2239,6 +2324,13 @@ func action(id:String):
 			var i:int=int(words[1])
 			var ok:bool=false
 			match words[0]:
+				"reserve_pick":
+					if state.at_settlement() and state.owned.has(i) and not state.party.has(i):selected_reserve=i
+					return
+				"swap":
+					if selected_reserve>=0:
+						ok=state.toggle_party(selected_reserve) if i==state.party.size() else state.swap_party(i,selected_reserve)
+						if ok:selected_reserve=-1
 				"frontier_site":
 					navigate_frontier(i)
 					return

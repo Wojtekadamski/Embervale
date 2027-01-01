@@ -16,7 +16,7 @@ const WEAPON_SKILLS={
 
 const ATTRIBUTES=[
 	{"name":"Siła","short":"STR","desc":"+2 ATK dla wojowników; +1 ATK dla innych."},
-	{"name":"Zręczność","short":"DEX","desc":"+2 ATK łuczniczki i łotrzyka; każda para +1 OBR."},
+	{"name":"Zręczność","short":"DEX","desc":"+3 SPD; +2 ATK łucznika/łotra; co 2 punkty +1 OBR."},
 	{"name":"Kondycja","short":"CON","desc":"+12 maks. HP i bieżącego zdrowia."},
 	{"name":"Inteligencja","short":"INT","desc":"+2 ATK magów, +2 obr. zdolności specjalnej."},
 	{"name":"Mądrość","short":"WIS","desc":"+3 do leczenia i +1 do tarczy klasowej."},

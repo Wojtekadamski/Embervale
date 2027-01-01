@@ -29,6 +29,7 @@ func snap(name:String):
 func run():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
+	game.state.initiative_mode=false
 	await process_frame
 	await process_frame
 	if game.modal!="intro":
@@ -61,6 +62,10 @@ func run():
 	await snap("backup")
 	await tap(1032,130)
 	await tap(834,708)
+	if game.modal!="formation":
+		fail("formation overview")
+		return
+	await tap(894,131)
 	if game.modal!="party":
 		fail("party button did not open")
 		return

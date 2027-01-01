@@ -10,6 +10,7 @@ func check(ok:bool,msg:String):
 		printerr("FAIL: "+msg)
 func setup(ids:Array,diff:int=1):
 	var c=C.new()
+	c.initiative_mode=false
 	c.owned=ids.duplicate()
 	c.party=ids.duplicate()
 	c.level=40
@@ -42,6 +43,7 @@ func _initialize():
 	check(c.can_act(0) and c.take_action(0,0),"survivor can continue")
 	for w in D.WEAPON_SKILLS:
 		var s=C.new()
+		s.initiative_mode=false
 		s.owned=[0,1];s.party=[0,1];s.level=50;s.heal()
 		s.grant_item(w)
 		check(s.equip_item(0,0,w),"equip rare weapon")
@@ -66,6 +68,7 @@ func _initialize():
 		check(s.action_budget==maxi(1,3-D.DIFFICULTIES[diff].speed),"counter cadence")
 		check(s.enemy_data(3).xp==roundi(base.xp*D.DIFFICULTIES[diff].reward),"XP difficulty")
 	var a=C.new()
+	a.initiative_mode=false
 	a.points=70
 	var atk:int=a.attack(0);var mh:int=a.max_hp(0);var df:int=a.defense(0)
 	check(a.allocate_attribute(0,0) and a.attack(0)==atk+2,"strength ATK")
@@ -81,6 +84,7 @@ func _initialize():
 	check(a.points==54,"points spent exactly")
 	a.set_difficulty(2)
 	var migrated=C.new()
+	migrated.initiative_mode=false
 	check(migrated.restore(JSON.parse_string(JSON.stringify(a.snapshot()))) and migrated.snapshot()==a.snapshot(),"new save")
 	var invalid=a.snapshot();invalid.attributes[0]=11
 	check(not migrated.restore(invalid),"invalid stat")
@@ -93,6 +97,7 @@ func _initialize():
 	a.take_action(0,1)
 	check(a.status("shield")==13,"wisdom modifies class protection")
 	var q=C.new()
+	q.initiative_mode=false
 	check(q.task_target(0).kind=="resource" and q.task_target(0).id==0,"main target first resource")
 	q.position=C.point(C.RESOURCES[0].pos);q.gather(0)
 	check(q.task_target(0).id==1,"main target progresses")

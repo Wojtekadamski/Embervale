@@ -21,6 +21,7 @@ func _initialize():
 	check(not s.gather(0),"no resource duplication")
 	s.position=C.point(C.RESOURCES[2].pos)
 	check(s.gather(2) and s.quest==1,"quest advances with resources")
+	s.travel(0)
 	var old:int=s.gold
 	check(s.recruit(3),"recruit mage")
 	check(s.gold<old and not s.recruit(3),"recruit charges and no duplicate")
@@ -40,7 +41,8 @@ func _initialize():
 	check(not s.upgrade(3),"castle gate")
 	check(s.upgrade(0) and s.upgrade(3),"castle unlocks forge")
 	check(s.equip(3) and s.gear[3]==1,"equipment")
-	check(s.recruit(4) and s.recruit(5),"full party available")
+	s.travel(0)
+	check(s.recruit(4) and s.recruit(5) and s.party.size()==4 and s.owned.size()==6,"reserve recruitment with full party")
 	var before:Array=[s.gold,s.wood,s.stone]
 	s.produce(20)
 	check(s.gold>before[0] and s.wood>before[1] and s.stone>before[2],"production")

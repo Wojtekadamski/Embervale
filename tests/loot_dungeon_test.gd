@@ -91,14 +91,14 @@ func _initialize():
 	for region in range(3):
 		check(s.travel(region),"travel")
 		gather_region(s,region)
+		s.travel(0)
 		for i in range(3,10):
 			if s.recruit(i):pass
-		if region==1 and s.owned.has(6):
-			s.toggle_party(4)
-			s.toggle_party(6)
+		if region==1 and s.owned.has(7):
+			s.swap_party(1,7)
 		if region==2 and s.owned.has(8):
-			s.toggle_party(1)
-			s.toggle_party(8)
+			s.swap_party(3,8)
+		s.travel(region)
 		for i in range(region*4,region*4+4):
 			invest(s)
 			check(world_fight(s,i),"world victory "+str(i))

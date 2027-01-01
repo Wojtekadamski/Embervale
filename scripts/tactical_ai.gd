@@ -16,6 +16,10 @@ static func simulate(c,a:Dictionary):
 	var result=c.tactical_copy()
 	if result.frontier_active() and not result.select_foe(a.target):return null
 	if not result.take_action(a.hero,a.kind):return null
+	# In initiative mode preview intervening legal enemy turns before the next player decision.
+	for j in 8:
+		if not result.enemy_due():break
+		if not result.take_enemy_turn():break
 	return result
 
 static func utility(c)->float:

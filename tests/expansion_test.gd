@@ -11,6 +11,7 @@ func check(ok:bool,msg:String):
 		printerr("FAIL: "+msg)
 func prepare(r:int):
 	var c=C.new()
+	c.initiative_mode=false
 	if r>=1:c.defeated.append(3)
 	if r>=2:c.defeated.append(7)
 	if r>=3:
@@ -60,6 +61,7 @@ func _initialize():
 					break
 		check(c.frontier_defeated.has(id+1) and c.gold>reward_before,"new group rewards")
 		var clone=C.new()
+		clone.initiative_mode=false
 		check(clone.restore(JSON.parse_string(JSON.stringify(c.snapshot()))) and clone.snapshot()==c.snapshot(),"far save and fog")
 		check(clone.is_explored(r,far),"fog restored")
 		var dnav=D.grid(r)
@@ -94,6 +96,7 @@ func _initialize():
 		check(clone.restore(JSON.parse_string(JSON.stringify(c.snapshot()))) and clone.snapshot()==c.snapshot(),"dungeon save and fog")
 	var old=C.new().snapshot();old.version=10;old.erase("explored_chunks");old.erase("dungeon_seen")
 	var copy=C.new()
+	copy.initiative_mode=false
 	check(copy.restore(old) and copy.is_explored(0,Vector2(59,59)) and not copy.is_explored(0,Vector2(61,61)),"v10 migration preserves starter atlas")
 	var bad=copy.snapshot();bad.explored_chunks.append(400)
 	check(not copy.restore(bad),"locked realm fog invalid")
