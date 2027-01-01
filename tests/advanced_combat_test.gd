@@ -150,7 +150,7 @@ func _initialize():
 	check(trained.begin_frontier(36) and run(trained),"trained party wins actual remote group")
 	# Encounter state never enters the persistent v18 schema.
 	var save=trained.snapshot()
-	check(save.version==18 and not save.has("hero_combat_effects") and not save.has("foe_combat_buffs"),"save schema remains v18")
+	check(save.version==C.VERSION and not save.has("hero_combat_effects") and not save.has("foe_combat_buffs"),"save schema excludes temporary combat state")
 	var last_hp:int=0;var last_atk:int=0;var last_speed:int=0
 	for difficulty in 4:
 		var profile=C.new()

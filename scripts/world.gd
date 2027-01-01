@@ -68,6 +68,10 @@ var prologue_paused:bool=false
 var prologue_replay:bool=false
 var companion_page:int=0
 var selected_companion:int=0
+var ng_target:int=-1
+var ng_available:bool=false
+var ng_message:String=""
+var endgame_return:bool=false
 
 var update_checker:Node
 var update_status:String=""
@@ -204,6 +208,8 @@ func reset_session(candidate):
 	state.reveal_world()
 	save_timer=0
 	slot_blocked=false
+	endgame_return=false
+	ng_target=-1
 
 func refresh_slots():
 	slot_infos=[]
@@ -283,7 +289,7 @@ func _process(dt):
 			if prologue_elapsed>=float(Prologue.SCENES[prologue_scene].duration):prologue_step(1)
 		queue_redraw()
 		return
-	if first_open or modal=="slots":
+	if first_open or modal in ["slots","ng_plus","ng_confirm"]:
 		queue_redraw()
 		return
 	toast_time=maxf(0,toast_time-dt)
@@ -996,8 +1002,9 @@ func draw_role_foe(f:Dictionary,p:Vector2,scale_factor:float,flip:float=-1.0):
 		unit(p,int(f.art),0,true,scale_factor,flip)
 		return
 	shadow(p,28*scale_factor)
-	var tint:Color=Color.WHITE if state.region<4 else Color("#edd2c2") if state.region==4 else Color("#bac0ed")
-	art(ROLE_ART,index+(4 if state.region>=3 else 0),p,1.55*scale_factor,flip,tint)
+	var r:int=int(arena_anim.get("realm",state.region)) if not arena_anim.is_empty() else int(state.group_data().get("realm",state.region)) if state.endgame_active() else state.region
+	var tint:Color=Color.WHITE if r<4 else Color("#edd2c2") if r==4 else Color("#bac0ed")
+	art(ROLE_ART,index+(4 if r>=3 else 0),p,1.55*scale_factor,flip,tint)
 
 func effect_text(effects:Dictionary,limit:int=3)->String:
 	var short={"guard":"Blok","chill":"Mróz","mark":"Znak","burn":"Żar","bleed":"Krew","poison":"Trucizna","vulnerable":"Podatn.","shield":"Tarcza","slow":"Wolny","renew":"Odnowa","rally":"Hymn","fortify":"Fort.","ward":"Osłona","enrage":"Furia","focus":"Skup."}
@@ -1108,7 +1115,8 @@ func draw_arena():
 	var chosen_target:int=int(arena_anim.target) if animating else state.foe_target
 	var display_hp:int=shown_foe_hp(chosen_target if group else 0)
 	var can_input:bool=not animating and not state.auto_battle and state.battle>=0
-	var biome:Color=[Color("#34483c"),Color("#3a4659"),Color("#503033"),Color("#254c4b"),Color("#634731"),Color("#30345c")][state.region] if state.dungeon<0 else Color("#443a47")
+	var arena_realm:int=int(arena_anim.get("realm",state.region)) if animating else int(state.group_data().get("realm",state.region)) if group else state.region
+	var biome:Color=[Color("#34483c"),Color("#3a4659"),Color("#503033"),Color("#254c4b"),Color("#634731"),Color("#30345c")][arena_realm] if state.dungeon<0 else Color("#443a47")
 	draw_rect(Rect2(0,0,1280,800),Color("#15151f"))
 	for row in 14:
 		for col in 18:
@@ -1125,7 +1133,7 @@ func draw_arena():
 	draw_rect(Rect2(0,0,1280,106),Color("#211b27"))
 	draw_line(Vector2(24,105),Vector2(1256,105),GOLD,2,true)
 	heading("Walka turowa",Vector2(32,38),29,GOLD)
-	txt(Tactics.DIFFICULTIES[state.difficulty].name+" • Runda "+str(state.turn+1),Vector2(34,75),19)
+	txt(Tactics.DIFFICULTIES[state.combat_difficulty()].name+(" • NG+"+str(state.ng_plus_tier) if state.ng_plus_tier>0 else "")+" • Runda "+str(state.turn+1),Vector2(34,75),19)
 	button("battle_auto",Rect2(310,23,200,57),"AUTO: WŁ." if state.auto_battle else "AUTO: WYŁ.",state.battle>=0,true)
 	button("battle_speed",Rect2(525,23,165,57),"Tempo ×2" if state.battle_fast else "Tempo ×1",state.battle>=0)
 	fitted((arena_anim.group_name if animating else state.group_data().name) if group else e.name,Rect2(710,12,545,45),24,GOLD)
@@ -1294,12 +1302,13 @@ func perform_battle_action(kind:int):
 		for j in state.foe_hp.size():foes.append(state.group_foe(j))
 	var e:Dictionary=state.enemy_data(id)
 	var group_name:String=state.group_data().name if group else e.name
+	var arena_realm:int=int(state.group_data().get("realm",state.region)) if group else state.region
 	var intent:String=state.enemy_intent()
 	var style:String=FX.style(actor,kind,int(state.equipment[actor*3]))
 	var phase:int=state.foe_phase(foe)
 	if not state.take_action(actor,kind):return
 	if kind==3:print("EMBER_GUARD_PASS")
-	arena_anim={"battle":id,"group":group,"group_name":group_name,"foes":foes,"target":foe,"actor":actor,"enemy":e,"style":style,"kind":kind,
+	arena_anim={"battle":id,"group":group,"group_name":group_name,"realm":arena_realm,"foes":foes,"target":foe,"actor":actor,"enemy":e,"style":style,"kind":kind,
 		"before_hp":before_hp,"action_hp":state.last_action_hp.duplicate(),"after_hp":state.last_final_hp.duplicate() if not state.last_final_hp.is_empty() else state.hp.duplicate(),
 		"before_foes":before_foes,"action_foes":state.last_foe_after_action.duplicate() if group else [state.last_single_after_action],
 		"after_foes":state.foe_hp.duplicate() if group else [state.enemy_hp],"counter":state.last_counter,"counter_foe":state.counter_foe_id,"counter_pattern":state.counter_pattern,
@@ -1326,6 +1335,7 @@ func perform_enemy_animation():
 		for j in state.foe_hp.size():foes.append(state.group_foe(j))
 	var e:Dictionary=state.enemy_data(id)
 	var group_name:String=state.group_data().name if group else e.name
+	var arena_realm:int=int(state.group_data().get("realm",state.region)) if group else state.region
 	var intent:String=state.enemy_intent()
 	var acting_foe:int=state.current_unit()-state.ENEMY_UNIT_OFFSET
 	var forecast:Dictionary=state.foe_intent(acting_foe)
@@ -1334,7 +1344,7 @@ func perform_enemy_animation():
 	var acting_boss:bool=state.foe_phase(acting_foe)>0
 	if not state.take_enemy_turn():return
 	var animation_style:String={"heal":"heal","buff":"hymn","defend":"fortify","assassinate":"assassin","control":"ice" if state.region in [1,5] else "mark"}.get(forecast.get("kind",""),boss_style if acting_boss and not boss_style.is_empty() else state.counter_pattern)
-	arena_anim={"battle":id,"group":group,"group_name":group_name,"foes":foes,"target":target_id,"actor":-1,"enemy":e,
+	arena_anim={"battle":id,"group":group,"group_name":group_name,"realm":arena_realm,"foes":foes,"target":target_id,"actor":-1,"enemy":e,
 		"style":state.counter_pattern,"kind":0,"before_hp":before_hp,"action_hp":before_hp.duplicate(),
 		"after_hp":state.last_final_hp.duplicate() if not state.last_final_hp.is_empty() else state.hp.duplicate(),
 		"before_foes":before_foes,"action_foes":before_foes.duplicate(),"after_foes":state.foe_hp.duplicate() if group else [state.enemy_hp],
@@ -1850,6 +1860,37 @@ func draw_hud():
 		centered(" • ".join(labels.slice(4)),Rect2(379,614,522,22),13,Color("#afe0bd"))
 		if flash>0:effect(iso(Campaign.point(state.enemy_data(state.battle).pos)),state.battle)
 
+func draw_endgame():
+	heading("Próby po zakończeniu fabuły",Vector2(214,157),27,GOLD)
+	button("trophies",Rect2(842,110,132,44),"Trofea")
+	if not state.endgame_unlocked():
+		frame_arch(Rect2(225,213,220,375),Color("#28232e"),Color("#a48a61"))
+		art(LANDMARK_ART,5,Vector2(335,470),2.2)
+		wrapped("Kraina Zaćmienia kryje ostatnią przysięgę. Dokończ Akt VI, aby odblokować wyprawy rosnącej trudności, wyzwania dzienne, trofea i Nową Grę+.",Vector2(475,244),565,22,GOLD,32)
+		button("tasks",Rect2(475,464,565,59),"Otwórz dziennik zadań",true,true)
+		return
+	var near:bool=state.at_settlement()
+	var daily:Dictionary=state.daily_info()
+	var expedition:Dictionary=state.expedition_info()
+	for i in 2:
+		var info:Dictionary=daily if i==0 else expedition
+		var y:float=205+i*193
+		box(Rect2(214,y,852,185),Color("#302a34"),GOLD if info.available else Color("#887566"),14)
+		var art_id:int=int(info.get("loot",-1))
+		if art_id>=0:art(ITEM_ART,art_id,Vector2(282,y+110),1.2)
+		else:icon(3,Vector2(282,y+77),1.3)
+		heading(str(info.title),Vector2(344,y+29),21,GOLD)
+		var suffix:String=str(info.get("date",""))+" UTC" if i==0 else "%d / 50"%state.expedition_best
+		fitted(suffix,Rect2(863,y+7,180,28),14,GOLD)
+		wrapped(str(info.description),Vector2(344,y+55),699,16,PAPER,21)
+		var reward:Array=info.reward
+		fitted("Nagroda: %d zł • %d dr • %d kam • %d EXP • %d pkt"%reward,Rect2(344,y+85,699,24),15,GOLD)
+		if art_id>=0:fitted(str(info.get("loot_name",""))+" • "+Kit.label(int(info.get("loot_roll",0))),Rect2(344,y+111,699,24),15,PAPER)
+		button("daily_begin" if i==0 else "expedition_begin",Rect2(344,y+139,699,36),"Ukończono" if info.completed else "Wróć do osady" if not near else "Rozpocznij próbę" if info.available else "Niedostępna • sprawdź zasoby",bool(info.available) and near,true)
+	button("ng_plus",Rect2(214,605,423,59),"Nowa Gra+ • osobny zapis",true,true)
+	button("home",Rect2(650,605,416,59),"Wróć do osady",not near and state.dungeon<0,true)
+	fitted("Nagrody po zwycięstwie. Próba dzienna odnawia się o północy UTC; gra działa offline.",Rect2(214,667,852,23),14,GOLD)
+
 func draw_modal():
 	buttons=[]
 	draw_rect(Rect2(0,0,1280,800),Color(0.025,0.06,0.08,0.77))
@@ -1866,7 +1907,7 @@ func draw_modal():
 				box(Rect2(214,y,852,103),Color("#302a34"),GOLD if active else Color("#887566"),14)
 				heading("Slot "+str(i+1)+(" • aktywny" if active else ""),Vector2(231,y+28),21,GOLD)
 				var label:String="Pusty — rozpocznij od prologu" if info.status=="empty" else "Nieprawidłowy zapis • chroniony przed nadpisaniem" if info.status=="corrupt" else "Poziom "+str(info.level)+" • "+Campaign.REGIONS[int(info.region)].name
-				txt(label,Vector2(231,y+62),17)
+				txt(label+(" • NG+"+str(info.get("ng_plus_tier",0)) if info.status=="ready" and int(info.get("ng_plus_tier",0))>0 else ""),Vector2(231,y+62),17)
 				if info.status=="ready" and int(info.dungeon)>=0:txt("Loch: "+Dungeon.MAPS[int(info.dungeon)].name,Vector2(231,y+88),14)
 				button("slot_open:"+str(i),Rect2(832,y+23,215,59),"Aktywny" if active else "Nowa gra" if info.status=="empty" else "Wczytaj" if info.status=="ready" else "Niedostępny",not active and info.status!="corrupt" and i!=saves.active_slot,true)
 			wrapped(slot_message if not slot_message.is_empty() else "Przy przełączeniu zapisuję poprzednią kampanię. Egzemplarze nigdy nie są automatycznie nadpisywane.",Vector2(231,596),825,16,GOLD,22)
@@ -2138,6 +2179,7 @@ func draw_modal():
 		"base":
 			heading("Osada • budowa i produkcja",Vector2(214,157),26,GOLD)
 			button("village_hub",Rect2(788,110,186,44),"Żywa osada",true,true)
+			button("endgame",Rect2(600,110,176,44),"Próby",true,state.endgame_unlocked())
 			txt("Co 20 s otrzymujesz zasoby. Twierdza umożliwia wyższe poziomy.",Vector2(214,190),17)
 			for i in Campaign.BUILDINGS.size():
 				var b:Dictionary=Campaign.BUILDINGS[i]
@@ -2818,6 +2860,37 @@ func draw_modal():
 			if backup_candidate!=null:button("backup_confirm",Rect2(234,490,798,65),"Potwierdź zastąpienie bieżącego zapisu",state.battle<0,true)
 			button("help",Rect2(234,588,285,62),"Wróć do pomocy")
 			button("slots",Rect2(535,588,285,62),"Sloty zapisu")
+		"endgame":
+			draw_endgame()
+		"trophies":
+			heading("Sala trofeów",Vector2(214,157),29,GOLD)
+			button("endgame",Rect2(842,110,132,44),"Próby")
+			var medals:Array=state.endgame_trophies()
+			for i in medals.size():
+				var medal:Dictionary=medals[i]
+				var y:float=209+i*93
+				box(Rect2(214,y,852,85),Color("#302a34"),GOLD if medal.earned else Color("#675e67"),14)
+				medallion(Vector2(257,y+42),28,medal.earned)
+				icon(3,Vector2(257,y+42),.85)
+				heading(medal.name,Vector2(306,y+29),21,GOLD if medal.earned else PAPER)
+				wrapped(medal.description,Vector2(306,y+55),550,15)
+				fitted("ZDOBYTO" if medal.earned else "ZABLOKOWANE",Rect2(868,y+19,180,48),16,GOLD if medal.earned else Color("#9e949e"))
+		"ng_plus":
+			heading("Nowa Gra+",Vector2(214,157),29,GOLD)
+			button("endgame",Rect2(842,110,132,44),"Próby")
+			wrapped("Twoja drużyna powraca do Doliny Żaru. Zachowuje poziom, doświadczenie, bohaterów, umiejętności, atrybuty i wyposażenie. Świat, fabuła, osada, surowce oraz zadania zaczynają się od nowa.",Vector2(230,213),815,18,PAPER,25)
+			wrapped("Wrogowie będą silniejsi. Wybierz pusty slot: oryginalna kampania pozostanie nienaruszona. Żaden zajęty lub uszkodzony zapis nie zostanie zastąpiony.",Vector2(230,315),815,18,GOLD,25)
+			for i in 3:
+				var available:bool=slot_infos.size()==3 and slot_infos[i].status=="empty" and i!=saves.active_slot and ng_available
+				var label:String="Slot "+str(i+1)+" • "+("PUSTY" if slot_infos.size()==3 and slot_infos[i].status=="empty" else "ZAJĘTY / NIEDOSTĘPNY")
+				button("ng_pick:"+str(i),Rect2(230,408+i*74,815,59),label,available,true)
+			wrapped(ng_message if not ng_message.is_empty() else "Wróć do osady po ukończeniu Aktu VI. Wymagany pusty slot.",Vector2(230,661),815,15,GOLD,20)
+		"ng_confirm":
+			heading("Potwierdź Nową Grę+",Vector2(214,157),29,GOLD)
+			wrapped("Rozpoczniesz nową kampanię w slocie "+str(ng_target+1)+". Dotychczasowy slot "+str(saves.active_slot+1)+" pozostanie bez zmian. Nowy cykl zachowa rozwój bohaterów i sprzęt, lecz nie wcześniejsze zadania, mapę ani osadę.",Vector2(234,252),810,22,PAPER,33)
+			wrapped("To osobny zapis. W każdej chwili możesz wczytać poprzednią kampanię przez Pomoc → Zapisy.",Vector2(234,414),810,19,GOLD,27)
+			button("ng_plus",Rect2(234,570,390,74),"Anuluj")
+			button("ng_confirm",Rect2(648,570,390,74),"Utwórz Nową Grę+",ng_target>=0 and ng_available,true)
 		"battle_result":
 			heading_center("Zakończenie starcia",Rect2(235,151,810,58),33,GOLD)
 			wrapped(state.result,Vector2(240,270),790,24,GOLD,38)
@@ -2825,10 +2898,10 @@ func draw_modal():
 				art(ITEM_ART,state.last_loot,Vector2(640,494),2.1)
 				centered(Loot.ITEMS[state.last_loot].name,Rect2(240,498,800,45),21,GOLD)
 				centered(Kit.label(state.last_roll),Rect2(240,543,800,26),16,GOLD)
-			button("close",Rect2(350,578,580,80),"Wróć do mapy",true,true)
+			button("endgame" if endgame_return else "close",Rect2(350,578,580,80),"Wróć do prób" if endgame_return else "Wróć do mapy",true,true)
 		"difficulty":
 			heading("Poziom trudności",Vector2(234,167),29,GOLD)
-			txt("Wybór działa od następnego starcia. Nie resetuje postępu.",Vector2(234,200),17)
+			txt("NG+: minimum Normalny. Poziom cyklu wzmacnia wrogów." if state.ng_plus_tier>0 else "Wybór działa od następnego starcia. Nie resetuje postępu.",Vector2(234,200),17)
 			for i in 4:
 				var d:Dictionary=Tactics.DIFFICULTIES[i]
 				var y:float=220+i*112
@@ -2836,15 +2909,16 @@ func draw_modal():
 				heading(d.name+(" ✓" if state.difficulty==i else ""),Vector2(231,y+30),22,GOLD)
 				txt(d.desc,Vector2(231,y+57),16)
 				txt("HP %d%% • ATK %d%% • łupy zł/EXP %d%%"%[roundi(d.hp*100),roundi(d.atk*100),roundi(d.reward*100)],Vector2(231,y+82),15)
-				button("difficulty:"+str(i),Rect2(837,y+20,211,61),"Wybrany" if state.difficulty==i else "Wybierz",state.difficulty!=i,true)
+				button("difficulty:"+str(i),Rect2(837,y+20,211,61),"Wybrany" if state.difficulty==i else "Wybierz",state.difficulty!=i and (i>=1 or state.ng_plus_tier==0),true)
 		"help":
 			heading("Jak grać",Vector2(234,167),29,GOLD)
 			button("slots",Rect2(842,110,132,44),"Zapisy")
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel, atak lub blok; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 2.3.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel, atak lub blok; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 2.4.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("prologue_replay",Rect2(234,535,300,42),"Obejrzyj prolog")
+			button("endgame",Rect2(548,535,515,42),"Próby i Nowa Gra+",true,state.endgame_unlocked())
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -2947,9 +3021,47 @@ func action(id:String):
 		"slot_save":
 			slot_message="Zapisano slot "+str(saves.active_slot+1)+"." if save_game() else "Nie udało się zapisać."
 			refresh_slots()
+		"endgame":
+			endgame_return=false
+			modal="endgame"
+			print("EMBER_ENDGAME_MENU")
+		"trophies":modal="trophies"
+		"daily_begin","expedition_begin":
+			if modal!="endgame" or first_open or slot_blocked:return
+			var started:bool=state.begin_daily() if id=="daily_begin" else state.begin_expedition()
+			if started:
+				endgame_return=true
+				world_path.clear();world_path_goal=Vector2(-1,-1)
+				target=state.position
+				modal=""
+				print("EMBER_ENDGAME_BATTLE")
+			else:tell("Próba nie jest teraz dostępna.")
+		"ng_plus":
+			if slot_blocked or first_open:return
+			save_game()
+			refresh_slots()
+			ng_message=""
+			ng_available=saves.ng_plus_available(state)
+			ng_target=-1
+			modal="ng_plus"
+		"ng_confirm":
+			if modal!="ng_confirm" or slot_blocked or first_open or ng_target<0:return
+			var fork:Dictionary=saves.fork_ng_plus(ng_target,state)
+			if fork.status=="ready" and fork.state!=null:
+				reset_session(fork.state)
+				first_open=false
+				modal=""
+				tell("Rozpoczęto Nową Grę+")
+				print("EMBER_NG_PLUS_SLOT_"+str(saves.active_slot+1))
+			else:
+				ng_message="Nie utworzono zapisu. Dotychczasowa kampania jest bezpieczna."
+				refresh_slots()
+				ng_available=saves.ng_plus_available(state)
+				modal="ng_plus"
 		"close":
 			if slot_blocked:return
 			if modal=="intro":print("EMBER_INTRO_DISMISSED")
+			endgame_return=false
 			modal=""
 			first_open=false
 			save_game()
@@ -3239,6 +3351,10 @@ func action(id:String):
 				"wear":
 					ok=state.equip_item(selected_hero,selected_slot,i)
 				"sell":ok=state.sell_item(i)
+				"ng_pick":
+					if modal=="ng_plus" and i>=0 and i<3 and i!=saves.active_slot and saves.slot_info(i).status=="empty" and saves.ng_plus_available(state):
+						ng_target=i;modal="ng_confirm"
+					return
 				"slot_open":
 					open_slot(i)
 					return

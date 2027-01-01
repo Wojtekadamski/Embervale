@@ -2,6 +2,13 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 2.4.0-alpha — Próby legend
+
+- **Endgame w osadzie:** po odebraniu nagrody Aktu VI wróć do osady i otwórz Próby (Pomoc → Próby i Nowa Gra+ lub Osada → Próby). Wyzwanie dnia generuje deterministyczny oddział i nagrodę według daty UTC, działa bez Internetu i nie daje nagrody drugi raz za ten sam lub wcześniejszy dzień. Gra korzysta z lokalnego zegara urządzenia, bez serwerowej weryfikacji daty.
+- **50 wypraw:** kolejne poziomy odblokowuje faktyczne zwycięstwo w walce turowej; więcej przeciwników, role i co piąty etap z bossem. Rzadkie i legendarne warianty wyposażenia z góry widoczne na karcie wraz z nagrodą. Nagrodę za dany poziom odbierasz raz, przegrana pozwala spróbować ponownie. Nie ma płatności ani zewnętrznych usług. Pięć trofeów za wygrane dzienne i ukończone wyprawy.
+- **Nowa Gra+:** po zakończeniu fabuły i powrocie do osady wybierz pusty slot oraz potwierdź utworzenie kampanii. Zachowuje poziom, EXP, punkty, odblokowanych bohaterów, szyk, rozwój, ekwipunek, ustawienia oraz historię prób; resetuje mapę, fabułę, osadę, zasoby, zadania i badania. Trudność wzrasta (minimum Normalny), wrogowie są skalowani według cyklu i krainy. Oryginalny zapis pozostaje dostępny; zajęte i uszkodzone sloty są chronione.
+- Zapis v19 migruje v18 i wcześniejsze wersje, nie zapisuje chwilowego stanu walki. Testy obejmują pełną kampanię z realnymi starciami, wygraną i przegraną próbę, wyprawy, deterministyczne daty, odporność na powtórną nagrodę, zachowanie slotu źródłowego i dotykowy interfejs. Android: test na emulatorze, nie na urządzeniu użytkownika.
+
 ## 2.3.0-alpha — Sztuka bitwy
 
 - **Większe grupy:** oddziały zewnętrznych sektorów (elity i minibossowie) mogą mieć czterech przeciwników. Cztery odrębne cele w układzie 2×2, z HP, rolą, inicjatywą, osłoną i statusami. Każdy żywy wróg ma własną turę na rundę. Stabilne identyfikatory dawnych spotkań i map.

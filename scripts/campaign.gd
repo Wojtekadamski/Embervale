@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 18
+const VERSION = 19
+const Endgame=preload("res://scripts/endgame_data.gd")
 const Roles=preload("res://scripts/combat_roles.gd")
 const Narrative=preload("res://scripts/narrative_data.gd")
 const Village=preload("res://scripts/settlement_data.gd")
@@ -178,6 +179,122 @@ var companion_claimed:Array=[0,0,0,0,0,0,0,0,0,0]
 var faction_reward_claimed:Array=[0,0]
 var tracked_companion:int=-1
 var tracked_faction:int=-1
+
+## Endgame victories join the save's high-water marks; no separate claim can be repeated.
+var daily_last_day:int=-1
+var daily_wins:int=0
+var expedition_best:int=0
+var ng_plus_tier:int=0
+var active_daily_day:int=-1
+var active_expedition_tier:int=0
+
+func endgame_unlocked()->bool:return late_act_claimed[1]>0
+func ng_plus_available()->bool:return endgame_unlocked() and at_settlement() and ng_plus_tier<Endgame.MAX_NG
+func endgame_daily_day()->int:return Endgame.day_now()
+func endgame_active()->bool:return battle in [Endgame.BATTLE_DAILY,Endgame.BATTLE_EXPEDITION]
+func endgame_kind()->String:return "daily" if battle==Endgame.BATTLE_DAILY else "expedition" if battle==Endgame.BATTLE_EXPEDITION else ""
+
+func combat_difficulty()->int:return maxi(difficulty,1) if ng_plus_tier>0 else difficulty
+
+func ng_plus_scale(realm:int)->float:
+	if ng_plus_tier<=0:return 1.0
+	# Old realms remain meaningful for returning heroes without overinflating
+	# final bosses. Additional NG+ tiers apply a bounded linear escalation.
+	return (1.0+float(5-clampi(realm,0,5))*.70)*(1.0+float(ng_plus_tier)*.12)
+
+func endgame_reward(group:Dictionary)->Array:
+	var reward:Array=group.reward.duplicate()
+	var factor:float=Tactics.DIFFICULTIES[combat_difficulty()].reward
+	for i in 4:reward[i]=roundi(reward[i]*factor)
+	return reward
+
+func endgame_info(group:Dictionary,available:bool,completed:bool)->Dictionary:
+	return {"title":group.name,"description":"Pokonaj cały oddział w walce turowej. Nagroda zostanie przyznana automatycznie po zwycięstwie.","group":group,"reward":endgame_reward(group),"available":available,"completed":completed,"loot":group.loot,"loot_name":Loot.ITEMS[group.loot].name,"loot_roll":group.loot_roll}
+
+func daily_info(day:int=-1)->Dictionary:
+	if day==-1:day=endgame_daily_day()
+	var group:Dictionary=Endgame.group(clampi(day,0,Endgame.MAX_DAY),1,true)
+	var completed:bool=day<=daily_last_day
+	var available:bool=endgame_unlocked() and at_settlement() and initiative_mode and day>=0 and day<=Endgame.MAX_DAY and not completed and daily_wins<1000000 and can_narrative_reward(endgame_reward(group)) and item_counts[group.loot]<999
+	var info:Dictionary=endgame_info(group,available,completed)
+	info.day=day
+	info.date=Time.get_date_string_from_unix_time(clampi(day,0,Endgame.MAX_DAY)*86400)
+	if completed:info.description="Dzisiejsza nagroda została już odebrana lub data jest wcześniejsza od ostatniego zwycięstwa. Następna próba po zmianie dnia UTC."
+	return info
+
+func expedition_info(tier:int=-1)->Dictionary:
+	if tier==-1:tier=mini(Endgame.MAX_TIER,expedition_best+1)
+	var group:Dictionary=Endgame.group(clampi(tier,1,Endgame.MAX_TIER)*31,clampi(tier,1,Endgame.MAX_TIER),false)
+	var completed:bool=tier>0 and tier<=expedition_best
+	var available:bool=endgame_unlocked() and at_settlement() and initiative_mode and tier==expedition_best+1 and tier<=Endgame.MAX_TIER and can_narrative_reward(endgame_reward(group)) and item_counts[group.loot]<999
+	var info:Dictionary=endgame_info(group,available,completed)
+	info.tier=tier
+	info.description="Każda ukończona wyprawa odblokowuje trudniejszy oddział. Poziom można nagrodzić tylko raz."
+	if expedition_best==Endgame.MAX_TIER:info.description="Wszystkie 50 wypraw ukończone. Korona legend zdobyta."
+	return info
+
+func endgame_trophies()->Array:
+	var result:Array=[]
+	for t in Endgame.TROPHIES:
+		var record:Dictionary=t.duplicate()
+		record.earned=(daily_wins if t.key=="daily" else expedition_best)>=int(t.count)
+		result.append(record)
+	return result
+
+func begin_daily(day:int=-1)->bool:
+	var info:Dictionary=daily_info(day)
+	if not info.available:return false
+	active_daily_day=info.day
+	active_expedition_tier=0
+	return _begin_endgame(Endgame.BATTLE_DAILY)
+
+func begin_expedition(tier:int=-1)->bool:
+	var info:Dictionary=expedition_info(tier)
+	if not info.available:return false
+	active_expedition_tier=info.tier
+	active_daily_day=-1
+	return _begin_endgame(Endgame.BATTLE_EXPEDITION)
+
+func _begin_endgame(id:int)->bool:
+	if id not in [Endgame.BATTLE_DAILY,Endgame.BATTLE_EXPEDITION] or not endgame_unlocked() or not at_settlement() or not initiative_mode:return false
+	if id==Endgame.BATTLE_DAILY and (active_daily_day<0 or not daily_info(active_daily_day).available):return false
+	if id==Endgame.BATTLE_EXPEDITION and (active_expedition_tier<1 or not expedition_info(active_expedition_tier).available):return false
+	battle=id
+	turn=0;last_loot=-1
+	reset_combat()
+	foe_hp=[];foe_effects=[]
+	var g:Dictionary=group_data()
+	for j in g.foes.size():
+		foe_hp.append(int(group_foe(j).hp))
+		foe_effects.append({})
+	foe_target=0;enemy_hp=foe_hp[0]
+	result=g.name+" • inicjatywa"
+	prepare_initiative()
+	return true
+
+func _win_endgame()->String:
+	if not endgame_active() or not live_foes().is_empty():return ""
+	var group:Dictionary=group_data()
+	var reward:Array=endgame_reward(group)
+	# Defend against malformed callers and the resource/inventory hard caps.
+	# In a normal encounter these capacities were reserved before the battle.
+	var eligible:bool=endgame_unlocked() and can_narrative_reward(reward) and item_counts[group.loot]<999
+	if battle==Endgame.BATTLE_DAILY:eligible=eligible and active_daily_day>daily_last_day and daily_wins<1000000
+	else:eligible=eligible and active_expedition_tier==expedition_best+1 and active_expedition_tier<=Endgame.MAX_TIER
+	last_final_hp=hp.duplicate()
+	if eligible:
+		if battle==Endgame.BATTLE_DAILY:
+			daily_last_day=active_daily_day;daily_wins+=1
+		else:expedition_best=active_expedition_tier
+		grant_narrative_reward(reward)
+		last_loot=int(group.loot);last_roll=int(group.loot_roll)
+		item_counts[last_loot]+=1
+		if last_roll>0:item_variants[last_loot][last_roll-1]+=1
+		result="Zwycięstwo! "+group.name+" • +%d złota, +%d EXP • %s (%s)"%[reward[0],reward[3],Loot.ITEMS[last_loot].name,Kit.label(last_roll)]
+	else:result="Zwycięstwo! Nagroda nieprzyznana — brak miejsca lub próba już rozliczona."
+	battle=-1;active_daily_day=-1;active_expedition_tier=0
+	heal()
+	return result
 
 func can_narrative_reward(reward:Array)->bool:
 	if gold>1000000-int(reward[0]) or wood>1000000-int(reward[1]) or stone>1000000-int(reward[2]):return false
@@ -743,7 +860,7 @@ var last_critical:bool=false
 
 func set_difficulty(i:int)->bool:
 	if battle>=0 or i<0 or i>=Tactics.DIFFICULTIES.size():return false
-	difficulty=i
+	difficulty=maxi(i,1) if ng_plus_tier>0 else i
 	return true
 
 func alive_heroes()->Array:
@@ -983,17 +1100,20 @@ var foe_effects:Array=[]
 const FOE_STATUS=["burn","bleed","poison","vulnerable","slow"]
 
 func frontier_active()->bool:
-	return battle>=Frontier.BATTLE_OFFSET and battle<Frontier.BATTLE_OFFSET+Frontier.TOTAL
+	return endgame_active() or (battle>=Frontier.BATTLE_OFFSET and battle<Frontier.BATTLE_OFFSET+Frontier.TOTAL)
 
 func group_data()->Dictionary:
+	if battle==Endgame.BATTLE_DAILY:return Endgame.group(active_daily_day,1,true)
+	if battle==Endgame.BATTLE_EXPEDITION:return Endgame.group(active_expedition_tier*31,active_expedition_tier,false)
 	return Frontier.group(battle-Frontier.BATTLE_OFFSET,initiative_mode)
 
 func group_foe(index:int)->Dictionary:
 	var g:Dictionary=group_data()
 	var e:Dictionary=g.foes[index].duplicate()
-	var diff:Dictionary=Tactics.DIFFICULTIES[difficulty]
-	e.hp=roundi(e.hp*diff.hp)
-	e.atk=roundi(e.atk*diff.atk)
+	var diff:Dictionary=Tactics.DIFFICULTIES[combat_difficulty()]
+	var scale:float=ng_plus_scale(5 if endgame_active() else region)
+	e.hp=roundi(e.hp*diff.hp*scale)
+	e.atk=roundi(e.atk*diff.atk*sqrt(scale))
 	e.gold=roundi(g.gold*diff.reward)
 	e.xp=roundi(g.xp*diff.reward)
 	e.loot=g.loot
@@ -1180,7 +1300,7 @@ func group_expire():
 
 func tactical_copy():
 	var c=get_script().new()
-	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total","tracked_companion","tracked_faction","tracked_task","counter_pattern","counter_foe_id","counter_healed_foe","last_single_after_action"]:
+	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total","tracked_companion","tracked_faction","tracked_task","counter_pattern","counter_foe_id","counter_healed_foe","last_single_after_action","daily_last_day","daily_wins","expedition_best","ng_plus_tier","active_daily_day","active_expedition_tier"]:
 		c.set(key,get(key))
 	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","rune_progress","late_act_choices","late_act_claimed","companion_choices","companion_claimed","faction_reward_claimed","frontier_sites","frontier_caches","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage","hero_combat_effects","foe_combat_buffs","last_foe_after_action"]:
 		c.set(key,get(key).duplicate(true))
@@ -1234,7 +1354,8 @@ func foe_intent(j:int=0)->Dictionary:
 	for k in (live_foes() if frontier_active() else []):
 		var frac:float=float(foe_hp[k])/group_foe(k).hp
 		if frac<ratio:ratio=frac;weak=k
-	if foe_role(j)=="boss" and region>=4:e.boss_profile="copper" if region==4 else "eclipse"
+	var boss_realm:int=int(group_data().realm) if endgame_active() else region
+	if foe_role(j)=="boss" and boss_realm>=4:e.boss_profile="copper" if boss_realm==4 else "eclipse"
 	var intent:Dictionary=Roles.intent(e,foe_role(j),foe_phase(j),turn+1,target,weak,live_foes().size() if frontier_active() else 1)
 	if frontier_active():intent.power=roundi(intent.power*(.67 if foe_hp.size()==2 else .53 if foe_hp.size()==3 else .42))
 	return intent
@@ -1848,7 +1969,7 @@ func leave_dungeon()->bool:
 	return true
 
 func enemy_data(id:int)->Dictionary:
-	if id>=Frontier.BATTLE_OFFSET and id<Frontier.BATTLE_OFFSET+Frontier.TOTAL:return group_foe(foe_target)
+	if id in [Endgame.BATTLE_DAILY,Endgame.BATTLE_EXPEDITION] or (id>=Frontier.BATTLE_OFFSET and id<Frontier.BATTLE_OFFSET+Frontier.TOTAL):return group_foe(foe_target)
 	var e:Dictionary=(Dungeon.ENEMIES[Dungeon.from_battle(id)] if Dungeon.is_battle(id) else ENEMIES[id]).duplicate()
 	if id==15 and act_claimed[2]>0:
 		if act_choices[2]==0:e.armor-=12
@@ -1856,9 +1977,11 @@ func enemy_data(id:int)->Dictionary:
 	if late_act_claimed[0]>0 and Dungeon.is_battle(id) and Dungeon.from_battle(id) in [Dungeon.entrance_boss(5),Dungeon.entrance_boss(11)]:
 		if late_act_choices[0]==0:e.armor=maxi(0,e.armor-8)
 		else:e.atk=maxi(1,e.atk-12)
-	var diff:Dictionary=Tactics.DIFFICULTIES[difficulty]
-	e.hp=roundi(e.hp*diff.hp)
-	e.atk=roundi(e.atk*diff.atk)
+	var diff:Dictionary=Tactics.DIFFICULTIES[combat_difficulty()]
+	var realm_id:int=Dungeon.realm(Dungeon.enemy_dungeon(Dungeon.from_battle(id))) if Dungeon.is_battle(id) else enemy_region(id)
+	var scale:float=ng_plus_scale(realm_id)
+	e.hp=roundi(e.hp*diff.hp*scale)
+	e.atk=roundi(e.atk*diff.atk*sqrt(scale))
 	e.gold=roundi(e.gold*diff.reward)
 	e.xp=roundi(e.xp*diff.reward)
 	return e
@@ -1904,6 +2027,7 @@ func trigger_trap(i:int)->bool:
 	return true
 
 func win(e:Dictionary)->String:
+	if endgame_active():return _win_endgame()
 	last_final_hp=hp.duplicate()
 	var id:int=battle
 	var in_dungeon:bool=Dungeon.is_battle(id)
@@ -2057,6 +2181,13 @@ func heal_weakest(alive:Array,amount:int):
 	if best>=0:hp[best]=mini(max_hp(best),int(hp[best])+amount)
 
 func lose()->String:
+	if endgame_active():
+		last_final_hp=hp.duplicate()
+		battle=-1;active_daily_day=-1;active_expedition_tier=0
+		position=Vector2(4,4)
+		heal()
+		result="Odwrót do obozu — nagroda nie została odebrana. Możesz spróbować ponownie."
+		return result
 	last_final_hp=hp.duplicate()
 	battle=-1
 	if dungeon>=0:leave_dungeon()
@@ -2272,7 +2403,7 @@ func is_explored(r:int,p:Vector2)->bool:
 	return explored_lookup.has(Frontier.chunk_id(r,p))
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"late_act_choices":late_act_choices.duplicate(),"late_act_claimed":late_act_claimed.duplicate(),"companion_choices":companion_choices.duplicate(),"companion_claimed":companion_claimed.duplicate(),"faction_reward_claimed":faction_reward_claimed.duplicate(),"tracked_companion":tracked_companion,"tracked_faction":tracked_faction,"rune_progress":rune_progress.duplicate(),"village_buildings":village_buildings.duplicate(),"worker_total":worker_total,"workers":workers.duplicate(),"potions":potions,"brewed_total":brewed_total,"caravan_route":caravan_route,"caravan_remaining":caravan_remaining,"caravan_completed":caravan_completed,"tempered_total":tempered_total,"village_contracts":village_contracts.duplicate(),"village_goals":village_goals.duplicate(),"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"daily_last_day":daily_last_day,"daily_wins":daily_wins,"expedition_best":expedition_best,"ng_plus_tier":ng_plus_tier,"late_act_choices":late_act_choices.duplicate(),"late_act_claimed":late_act_claimed.duplicate(),"companion_choices":companion_choices.duplicate(),"companion_claimed":companion_claimed.duplicate(),"faction_reward_claimed":faction_reward_claimed.duplicate(),"tracked_companion":tracked_companion,"tracked_faction":tracked_faction,"rune_progress":rune_progress.duplicate(),"village_buildings":village_buildings.duplicate(),"worker_total":worker_total,"workers":workers.duplicate(),"potions":potions,"brewed_total":brewed_total,"caravan_route":caravan_route,"caravan_remaining":caravan_remaining,"caravan_completed":caravan_completed,"tempered_total":tempered_total,"village_contracts":village_contracts.duplicate(),"village_goals":village_goals.duplicate(),"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -2392,8 +2523,13 @@ func restore(original:Dictionary)->bool:
 		data.late_act_choices=[-1,-1];data.late_act_claimed=[0,0]
 		data.companion_choices=[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1];data.companion_claimed=[0,0,0,0,0,0,0,0,0,0]
 		data.faction_reward_claimed=[0,0];data.tracked_companion=-1;data.tracked_faction=-1;data.version=18
+	if data.get("version")==18:
+		data.daily_last_day=-1;data.daily_wins=0;data.expedition_best=0;data.ng_plus_tier=0;data.version=19
 	if data.get("version")!=VERSION:return false
+	if not valid_int(data.get("daily_last_day"),-1,Endgame.MAX_DAY) or not valid_int(data.get("daily_wins"),0,1000000) or not valid_int(data.get("expedition_best"),0,Endgame.MAX_TIER) or not valid_int(data.get("ng_plus_tier"),0,Endgame.MAX_NG):return false
+	if (data.daily_last_day==-1)!=(data.daily_wins==0) or data.daily_wins>data.daily_last_day+1:return false
 	if not valid_fixed(data.get("late_act_choices"),2,-1,1) or not valid_fixed(data.get("late_act_claimed"),2,0,1):return false
+	if data.ng_plus_tier==0 and data.late_act_claimed[1]==0 and (data.daily_wins>0 or data.expedition_best>0):return false
 	if not valid_fixed(data.get("companion_choices"),HEROES.size(),-1,1) or not valid_fixed(data.get("companion_claimed"),HEROES.size(),0,1):return false
 	if not valid_fixed(data.get("faction_reward_claimed"),Narrative.FACTIONS.size(),0,1):return false
 	if not valid_int(data.get("tracked_companion"),-1,HEROES.size()-1) or not valid_int(data.get("tracked_faction"),-1,Narrative.FACTIONS.size()-1) or (data.tracked_companion>=0 and data.tracked_faction>=0):return false
@@ -2607,7 +2743,9 @@ func restore(original:Dictionary)->bool:
 	tracked_companion=int(data.tracked_companion)
 	tracked_faction=int(data.tracked_faction)
 	tale_choices=data.tale_choices.map(func(n):return int(n))
-	difficulty=int(data.difficulty)
+	daily_last_day=int(data.daily_last_day);daily_wins=int(data.daily_wins);expedition_best=int(data.expedition_best);ng_plus_tier=int(data.ng_plus_tier)
+	active_daily_day=-1;active_expedition_tier=0
+	difficulty=maxi(1,int(data.difficulty)) if ng_plus_tier>0 else int(data.difficulty)
 	attributes=data.attributes.map(func(n):return int(n))
 	tracked_task=int(data.get("tracked_task",0))
 	frontier_defeated=data.frontier_defeated.map(func(n):return int(n))

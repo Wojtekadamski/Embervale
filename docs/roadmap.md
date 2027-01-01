@@ -43,9 +43,9 @@ Cel: rozbudowany RPG dark fantasy na Androida, z osadą jako centrum przygotowa�
 
 ## 2.4 — Endgame
 
-- [ ] Cykliczne wyzwania offline, wyprawy o rosnącej trudności i trofea.
-- [ ] Unikatowe łupy i cele długoterminowe (bez pay-to-win).
-- [ ] New Game+ jako świadomy wybór z opisem przenoszonego postępu.
+- [x] Cykliczne wyzwania offline, 50 wypraw o rosnącej trudności i pięć trofeów.
+- [x] Deterministyczne rzadkie/legendarne warianty łupów, jawne nagrody i cele długoterminowe (bez pay-to-win).
+- [x] New Game+ jako świadomy wybór pustego slotu z opisem przenoszonego postępu.
 - Kryterium: brak blokad postępu i exploitu nieskończonych nagród; wyraźne rozróżnienie trybów, bezpieczne zapisy.
 
 ## 2.5 — Dopracowanie i testy na urządzeniach

@@ -15,8 +15,11 @@ adb shell wm dismiss-keyguard || true
 # configuration-change race (all boot, intro and updater identity assertions remain mandatory).
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
-sleep 1
+# Give the emulator display time to settle. Some launchers stay portrait even
+# with auto-rotation disabled, so require landscape only inside the actual app.
+sleep 3
 adb install -r "$APK"
+sleep 3
 adb logcat -c
 ACT=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$PKG" | tr -d '\r' | tail -n 1)
 test "${ACT%%/*}" = "$PKG"
@@ -24,6 +27,22 @@ adb shell am start -W -n "$ACT"
 for attempt in $(seq 1 50); do
   adb logcat -d > screenshots/logcat.txt
   if grep -q EMBER_BOOT_READY screenshots/logcat.txt; then break; fi
+  # API 34 can recreate Godot's activity during initial orientation change,
+  # before the engine ever starts (observed _start_success false, OnDestroy,
+  # then Force quitting Godot instance). Only this specific emulator startup
+  # lifecycle failure permits one fresh launch; runtime/script errors do not.
+  if grep -q 'Force quitting Godot instance' screenshots/logcat.txt &&
+     grep -q 'Condition "!_start_success" is true' screenshots/logcat.txt &&
+     ! grep -Eq 'SCRIPT ERROR:|FATAL EXCEPTION|Failed to load script' screenshots/logcat.txt &&
+     ! adb shell pidof "$PKG" >/dev/null 2>&1 &&
+     [ ! -f screenshots/orientation-restart.log ]; then
+    cp screenshots/logcat.txt screenshots/orientation-restart.log
+    adb exec-out screencap -p > screenshots/orientation-restart.png
+    adb shell am force-stop "$PKG"
+    adb logcat -c
+    sleep 3
+    adb shell am start -W -n "$ACT"
+  fi
   sleep 2
 done
 grep -q EMBER_BOOT_READY screenshots/logcat.txt
@@ -72,6 +91,14 @@ grep -q EMBER_UPDATER_ANDROID_PASS screenshots/logcat.txt
 adb shell pidof "$PKG"
 sleep 3
 adb exec-out screencap -p > screenshots/world-android.png
+tap_game 1178 48
+sleep 2
+tap_game 804 556
+wait_marker EMBER_ENDGAME_MENU
+sleep 2
+adb exec-out screencap -p > screenshots/endgame-locked-android.png
+tap_game 1032 131
+sleep 2
 # Prove the new world-map page works through actual Android touch input.
 tap_game 1178 292
 sleep 3

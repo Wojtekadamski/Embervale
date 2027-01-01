@@ -2,6 +2,7 @@ extends RefCounted
 ## Local campaign slots. Slot 0 intentionally keeps the historical save filename.
 ## Save payloads remain plain Campaign snapshots, compatible with backup import/export.
 const C=preload("res://scripts/campaign.gd")
+const NG=preload("res://scripts/newgame_plus.gd")
 const LIMIT=256*1024
 const COUNT=3
 const FILES=["embervale-v1.json","embervale-slot-2.json","embervale-slot-3.json"]
@@ -74,7 +75,7 @@ func _inspect(slot:int)->Dictionary:
 func slot_info(slot:int)->Dictionary:
 	var info:Dictionary=_inspect(slot)
 	var candidate:C=info.state
-	return {"status":info.status,"level":candidate.level if candidate!=null else -1,"region":candidate.region if candidate!=null else -1,"dungeon":candidate.dungeon if candidate!=null else -1,"quest":candidate.quest if candidate!=null else -1,"modified":info.modified}
+	return {"status":info.status,"level":candidate.level if candidate!=null else -1,"region":candidate.region if candidate!=null else -1,"dungeon":candidate.dungeon if candidate!=null else -1,"quest":candidate.quest if candidate!=null else -1,"modified":info.modified,"ng_plus_tier":int(candidate.snapshot().get("ng_plus_tier",0)) if candidate!=null else 0}
 
 func _bind(info:Dictionary)->Dictionary:
 	if info.status=="empty":
@@ -158,3 +159,39 @@ func switch_to(slot:int,current_state:C)->Dictionary:
 	if not _atomic_write(_active_path(),str(slot).to_utf8_buffer()):return {"status":"error","state":null}
 	_active_slot=slot
 	return _bind(target)
+
+func ng_plus_available(state:C)->bool:
+	# A fork starts from the committed, verified campaign. Never silently save or
+	# alter the original slot as part of this action.
+	if state==null or state!=_bound_state or _bound_digest.is_empty() or not NG.available(state):return false
+	var info:Dictionary=_inspect(_active_slot)
+	return info.status=="ready" and info.digest==_bound_digest and NG.available(info.state) and info.state.snapshot()==state.snapshot()
+
+func fork_ng_plus(slot:int,state:C)->Dictionary:
+	if not _valid_slot(slot) or slot==_active_slot or state==null or state!=_bound_state:return {"status":"error","state":null}
+	if not NG.available(state):return {"status":"incomplete","state":null}
+	if not ng_plus_available(state):return {"status":"error","state":null}
+	var target:Dictionary=_inspect(slot)
+	if target.status!="empty":return {"status":"occupied" if target.status=="ready" else "corrupt","state":null}
+	var candidate:C=NG.fork(state)
+	if candidate==null:return {"status":"error","state":null}
+	var bytes:PackedByteArray=JSON.stringify(candidate.snapshot()).to_utf8_buffer()
+	if bytes.is_empty() or bytes.size()>LIMIT:return {"status":"error","state":null}
+	var parsed=JSON.parse_string(bytes.get_string_from_utf8())
+	var verified=C.new()
+	if not parsed is Dictionary or not verified.restore(parsed):return {"status":"error","state":null}
+	# Only commit to a freshly observed empty slot, never a ready or corrupt save.
+	if _inspect(slot).status!="empty" or not _disk_matches_bound():return {"status":"error","state":null}
+	var path:String=_slot_path(slot)
+	if not _atomic_write(path,bytes):return {"status":"error","state":null}
+	var digest:String=_digest(bytes)
+	if not _atomic_write(_active_path(),str(slot).to_utf8_buffer()):
+		# Roll back only our own just-created file if selecting it failed. An
+		# unexpected change is preserved rather than deleted.
+		var written:Dictionary=_inspect(slot)
+		if written.status=="ready" and written.digest==digest:DirAccess.remove_absolute(path)
+		return {"status":"error","state":null}
+	_active_slot=slot
+	_bound_digest=digest
+	_bound_state=candidate
+	return {"status":"ready","state":candidate}
