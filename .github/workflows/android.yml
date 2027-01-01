@@ -58,6 +58,10 @@ jobs:
           grep -q 'EMBER_AI: .*0 failed' /tmp/ai.log
           godot --headless --script tests/initiative_test.gd | tee /tmp/initiative.log
           grep -q 'EMBER_INITIATIVE: .*0 failed' /tmp/initiative.log
+          godot --headless --script tests/formation_test.gd | tee /tmp/formation.log
+          grep -q 'EMBER_FORMATION: .*0 failed' /tmp/formation.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/collision_ui.gd | tee /tmp/collision.log
+          grep -q 'EMBER_COLLISION: .*0 failed' /tmp/collision.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/initiative_ui.gd | tee /tmp/initiative-ui.log
           grep -q EMBER_INIT_UI_PASS /tmp/initiative-ui.log
           godot --headless --script tests/update_backup_test.gd | tee /tmp/update.log

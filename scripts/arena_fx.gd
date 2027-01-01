@@ -9,6 +9,7 @@ static func style(hero:int,kind:int,weapon:int)->String:
 		return {1:"arrow",2:"fire",3:"shadow",4:"ice",5:"drain"}.get(weapon,"slash")
 	if kind==1:
 		return ["shield","arrow","heal","fire","bleed","shield","root","shadow","poison","hymn"][hero]
+	if weapon>=0:return {0:"slash",1:"arrow",2:"fire",3:"shadow",4:"ice",5:"drain"}.get(weapon,"slash")
 	return ["slash","arrow","light","fire","slash","slash","root","shadow","poison","hymn"][hero]
 
 static func color_for(kind:String)->Color:

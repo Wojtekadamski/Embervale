@@ -3,6 +3,7 @@ const Campaign=preload("res://scripts/campaign.gd")
 const Backup=preload("res://scripts/save_backup.gd")
 const Frontier=preload("res://scripts/frontier_data.gd")
 const Brain=preload("res://scripts/tactical_ai.gd")
+const Motion=preload("res://scripts/nav_motion.gd")
 const FX=preload("res://scripts/arena_fx.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
@@ -58,6 +59,7 @@ var backup_dialog:FileDialog
 var roster_page:int=0
 var selected_hero:int=0
 var selected_reserve:int=-1
+var selected_active_slot:int=-1
 var selected_fighter:int=-1
 var arena_id:int=-1
 var approaching_npc:bool=false
@@ -118,7 +120,7 @@ func _ready():
 	if state.dungeon>=0:setup_dungeon()
 	else:
 		nav_realm=state.region
-		world_nav=Frontier.grid(nav_realm)
+		world_nav=world_collision_grid(nav_realm)
 	state.reveal_world()
 	if first_open: modal="intro"
 	print("EMBER_BOOT_READY")
@@ -222,9 +224,13 @@ func _process(dt):
 			approaching_gate=-1
 			approaching_villager=-1
 			approaching_frontier=-1
-		target=Frontier.nearest_walkable(target,state.region)
 		var before:Vector2=state.position
-		move_world(dt)
+		if stick.length()>0.2:
+			ensure_world_nav()
+			world_path.clear();world_path_goal=Vector2(-1,-1)
+			state.position=Motion.step(world_nav,state.position,target,dt*3.7)
+			target=state.position
+		else:move_world(dt)
 		is_walking=before.distance_to(state.position)>0.001
 		if is_walking:
 			var dir:Vector2=state.position-before
@@ -266,13 +272,13 @@ func _process(dt):
 				tell("Zapasy pogranicza: +%d"%cache.amount)
 				save_game()
 		for i in Campaign.ENEMIES.size():
-			if modal=="" and state.begin(i):
+			if modal=="" and Campaign.enemy_region(i)==state.region and can_engage(world_nav,Campaign.point(Campaign.ENEMIES[i].pos),float(Campaign.ENEMIES[i].radius)+.4) and state.begin(i):
 				battle_timer=0
 				target=state.position
 				break
 		if modal=="" and state.battle<0:
 			for i in Frontier.near_ids(state.region,state.position,2):
-				if state.begin_frontier(i):
+				if can_engage(world_nav,Campaign.point(Frontier.group(i).pos),1.3) and state.begin_frontier(i):
 					target=state.position
 					break
 	if state.battle<0:
@@ -289,36 +295,48 @@ func _process(dt):
 	camera=camera.lerp(state.position,1.0-exp(-dt*8.0))
 	queue_redraw()
 
-func move_world(dt:float):
+func can_engage(nav:AStarGrid2D,p:Vector2,radius:float)->bool:
+	return nav!=null and state.position.distance_to(p)<=radius and Motion.segment_clear(nav,state.position,p)
+
+func world_collision_grid(r:int)->AStarGrid2D:
+	var nav:AStarGrid2D=Frontier.grid(r)
+	# Only solid scenery: tree trunks, boulders and large monuments. Roads and
+	# doorway/crossing cells are kept clear by the same generator used to draw them.
+	for cy in Frontier.CHUNKS:
+		for cx in Frontier.CHUNKS:
+			for prop in make_chunk(cx,cy,r):
+				if prop.kind=="tree" or (prop.kind=="decor" and prop.i in [8,9,10]):
+					var cell=Vector2i(prop.p)
+					if nav.region.has_point(cell):nav.set_point_solid(cell,true)
+	if r==0:
+		for cell in [Vector2i(3,2),Vector2i(2,6),Vector2i(6,2),Vector2i(6,5),Vector2i(3,8)]:
+			nav.set_point_solid(cell,true)
+	return nav
+
+func ensure_world_nav():
 	if world_nav==null or nav_realm!=state.region:
 		nav_realm=state.region
-		world_nav=Frontier.grid(nav_realm)
+		world_nav=world_collision_grid(nav_realm)
 		world_path.clear()
 		world_path_goal=Vector2(-1,-1)
-	if target.distance_to(state.position)<.06:
-		world_path.clear()
-		world_path_goal=Vector2(-1,-1)
-		state.position=target
-		return
-	# Old starter districts remain directly walkable; beyond the frontier use traversable paths.
-	if maxf(state.position.x,target.x)<28.0 and maxf(state.position.y,target.y)<31.0:
-		world_path.clear()
-		world_path_goal=Vector2(-1,-1)
-		state.position=state.position.move_toward(target,dt*3.7)
-		return
-	if world_path_goal.distance_to(target)>.15 or world_path.is_empty():
+	# Old saves may stand on scenery that was previously non-solid.
+	if not Motion.clear_cell(world_nav,Vector2i(state.position.round())):
+		state.position=Motion.nearest(world_nav,state.position)
+
+func move_world(dt:float):
+	if state.battle>=0 or not arena_anim.is_empty() or state.dungeon>=0:return
+	ensure_world_nav()
+	target=Motion.nearest(world_nav,target)
+	if world_path_goal.distance_to(target)>.001 or (world_path.is_empty() and state.position.distance_to(target)>.001):
 		world_path_goal=target
-		world_path=[]
-		var start:Vector2i=Vector2i(Frontier.nearest_walkable(state.position,state.region).round())
-		var finish:Vector2i=Vector2i(target.round())
-		for q in world_nav.get_id_path(start,finish):
-			var p=Vector2(q)
-			if p.distance_to(state.position)>.18:world_path.append(p)
-		world_path.append(target)
-	if not world_path.is_empty():
-		var next:Vector2=world_path[0]
-		state.position=state.position.move_toward(next,dt*3.7)
-		if state.position.distance_to(next)<.07:world_path.pop_front()
+		world_path=Motion.route(world_nav,state.position,target)
+	if world_path.is_empty():return
+	var next:Vector2=world_path[0]
+	var before:Vector2=state.position
+	state.position=Motion.step(world_nav,state.position,next,dt*3.7)
+	if state.position.distance_to(next)<.001:world_path.pop_front()
+	elif state.position==before and dt>0:
+		world_path.clear();world_path_goal=Vector2(-1,-1)
 
 func frontier_group_visible(i:int)->bool:
 	var tracked:Dictionary=state.task_target(state.tracked_task)
@@ -351,14 +369,14 @@ func setup_dungeon():
 	camera=state.position
 
 func set_dungeon_target(p:Vector2):
-	if state.dungeon<0:return
+	if state.dungeon<0 or state.battle>=0 or not arena_anim.is_empty():return
 	if dungeon_nav==null:setup_dungeon()
 	var goal=Vector2i(roundi(p.x),roundi(p.y))
 	var start=Vector2i(roundi(state.position.x),roundi(state.position.y))
 	if not Dungeon.passable(state.dungeon,goal) or not Dungeon.passable(state.dungeon,start):
 		tell("Ściana — wybierz korytarz.")
 		return
-	var route:Array=Array(dungeon_nav.get_id_path(start,goal))
+	var route:Array=Motion.route(dungeon_nav,state.position,Vector2(goal),false)
 	if route.is_empty():
 		tell("Brak drogi.")
 		return
@@ -366,6 +384,7 @@ func set_dungeon_target(p:Vector2):
 	target=Vector2(dungeon_path.pop_front())
 
 func move_dungeon(dt:float):
+	if state.dungeon<0 or state.battle>=0 or not arena_anim.is_empty():return
 	if dungeon_nav==null:setup_dungeon()
 	var stick=Vector2(Input.get_joy_axis(0,JOY_AXIS_LEFT_X),Input.get_joy_axis(0,JOY_AXIS_LEFT_Y))
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):stick.y-=1
@@ -377,9 +396,9 @@ func move_dungeon(dt:float):
 		var step=Vector2(signf(v.x),0.0) if absf(v.x)>=absf(v.y) else Vector2(0.0,signf(v.y))
 		var goal=state.position.round()+step
 		if Dungeon.passable(state.dungeon,Vector2i(goal)):set_dungeon_target(goal)
-	if state.position.distance_to(target)<.08 and not dungeon_path.is_empty():target=Vector2(dungeon_path.pop_front())
+	if state.position.distance_to(target)<.001 and not dungeon_path.is_empty():target=Vector2(dungeon_path.pop_front())
 	var before=state.position
-	state.position=state.position.move_toward(target,dt*2.7)
+	state.position=Motion.step(dungeon_nav,state.position,target,dt*2.7)
 	is_walking=before.distance_to(state.position)>.001
 	if is_walking:
 		var v=state.position-before
@@ -393,7 +412,7 @@ func move_dungeon(dt:float):
 			tell("Skrzynia • Łup: "+Loot.ITEMS[state.last_loot].name)
 			save_game()
 	for i in Dungeon.enemy_ids(state.dungeon):
-		if state.begin_dungeon(i):
+		if can_engage(dungeon_nav,Campaign.point(Dungeon.ENEMIES[i].pos),float(Dungeon.ENEMIES[i].radius)+.4) and state.begin_dungeon(i):
 			dungeon_path.clear()
 			target=state.position
 			battle_timer=0
@@ -556,7 +575,9 @@ func make_chunk(cx:int,cy:int,r:int)->Array:
 	var middle:Vector2=Vector2(cx*Frontier.CHUNK+5,cy*Frontier.CHUNK+5)
 	var reserved:Array=[Vector2(4,4),Campaign.NPC_POS,Vector2(3,2)]
 	if r<Dungeon.MAPS.size():reserved.append(Campaign.point(Dungeon.MAPS[r].entry))
-	if r==0:reserved.append_array([Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)])
+	if r==0:
+		reserved.append_array([Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8),Vector2(1.7,3.8),Vector2(4.5,1.6),Vector2(7.0,3.0)])
+		for villager in Economy.VILLAGERS:reserved.append(Campaign.point(villager.pos))
 	for i in range(r*8,r*8+8):reserved.append(Campaign.point(Campaign.RESOURCES[i].pos))
 	for i in range(r*4,r*4+4):
 		reserved.append(Campaign.point(Campaign.ENEMIES[i].pos))
@@ -570,10 +591,10 @@ func make_chunk(cx:int,cy:int,r:int)->Array:
 			var p=Vector2(x,y)
 			var outside:bool=x<1 or y<1 or x>N-2 or y>N-2
 			var kind:int=terrain_kind(x,y,r)
-			if kind==3 or reserved.any(func(q):return p.distance_to(q)<1.02):continue
+			if kind==3 or reserved.any(func(q):return p.distance_to(q)<2.05):continue
 			var h:int=posmod(x*539+y*673+x*y*193+r*73,37)
 			if outside and h<17:props.append({"p":p,"kind":"tree","i":h})
-			elif kind!=1:
+			elif kind!=1 and posmod(x,5)!=0 and posmod(y,5)!=0 and [-1,0,1].all(func(dx):return [-1,0,1].all(func(dy):return Frontier.passable(Vector2i(x+dx,y+dy),r))):
 				if h<5 and p.distance_to(Vector2(4,4))>3.1:props.append({"p":p,"kind":"tree","i":h})
 				elif h<10:props.append({"p":p,"kind":"decor","i":9 if h%2==0 else 10})
 				elif h==13:props.append({"p":p,"kind":"decor","i":4 if r==2 else 8})
@@ -689,19 +710,15 @@ func house(p:Vector2,i:int):
 	var r=Rect2(p+Vector2(-58,15),Vector2(116,28))
 	add_label(str(Campaign.BUILDINGS[i].name)+" "+str(state.building_levels[i]),r,Color("#25232b"),Color("#b09a6b"),13,true)
 
-func battle_formation(slot:int, fallback:Vector2)->Vector2:
-	if state.battle<0:return fallback
-	var enemy:Vector2=Campaign.point(state.enemy_data(state.battle).pos)
-	var away:Vector2=(state.position-enemy).normalized()
-	if away.length()<.1:away=Vector2(-1,1).normalized()
-	var directions=[away,away.rotated(PI/2),away.rotated(-PI/2),-away]
-	var side_offset:float=float(slot%3-1)*.84
-	var depth:float=1.5+floori(slot/3.0)*.8
-	for direction in directions:
-		var candidate:Vector2=enemy+direction*depth+direction.orthogonal()*side_offset
-		if state.dungeon<0: return candidate.clamp(Vector2.ONE,Vector2(N-2,N-2))
-		if Dungeon.passable(state.dungeon,Vector2i(candidate.round())):return candidate
-	return fallback
+func follower_position(offset:Vector2)->Vector2:
+	# Followers narrow the formation at doors, bridges and solid props rather
+	# than drawing on the other side of a wall. The leader controls movement.
+	var nav:AStarGrid2D=dungeon_nav if state.dungeon>=0 else world_nav
+	if nav==null or (state.dungeon<0 and nav_realm!=state.region):return state.position
+	for scale_f in [1.0,.65,.35,.15]:
+		var candidate:Vector2=state.position+offset*scale_f
+		if Motion.segment_clear(nav,state.position,candidate):return candidate
+	return state.position
 
 func unit(p:Vector2,i:int,bob:float=0.0,enemy:bool=false,multiplier:float=1.0,flip:float=1.0):
 	var scale_f:float=1.55*multiplier
@@ -773,9 +790,13 @@ func draw_task_marker():
 		var v:Vector2=(p-clamped).normalized()
 		poly([clamped+v*22,clamped-v*6+v.orthogonal()*9,clamped-v*6-v.orthogonal()*9],GOLD)
 
+func arena_card_origin(j:int)->Vector2:
+	if state.initiative_mode:
+		return Vector2(410 if j in [0,3] else 110,200 if j in [0,1] else 368)
+	return Vector2(45+(j%3)*214,200+floori(j/3.0)*168)
+
 func arena_hero_pos(hero:int)->Vector2:
-	var j:int=state.party.find(hero)
-	return Vector2(90+(j%3)*214,259+floori(j/3.0)*168)
+	return arena_card_origin(state.party.find(hero))+Vector2(45,59)
 
 func arena_foe_pos(target:int,count:int)->Vector2:
 	if count<=0:return Vector2(982,321)
@@ -812,8 +833,8 @@ func draw_actor_fx(group:bool,count:int):
 		if t>=.10 and t<.39:
 			var progress:float=clampf((t-.10)/.29,0,1)
 			if FX.melee(style):
-				var p:Vector2=origin.lerp(aim+Vector2(-28,17),FX.smoothstep01(progress))+Vector2(0,-sin(progress*PI)*64)
-				unit(p+Vector2(0,40),a.actor,0,false,1.08,1.0)
+				FX.slash(self,origin+Vector2(23,0),color,progress,a.kind!=0)
+				FX.projectile(self,origin+Vector2(25,0),aim,style,progress)
 			else:
 				FX.projectile(self,origin,aim,style,progress)
 		if t>=.36 and t<.72:
@@ -902,8 +923,9 @@ func draw_arena():
 	else:txt("Front przyjmuje ciosy • wybierz zdolność i cel",Vector2(48,184),14)
 	for j in state.party.size():
 		var i:int=state.party[j]
-		var x:float=45+(j%3)*214
-		var y:float=200+floori(j/3.0)*168
+		var card:Vector2=arena_card_origin(j)
+		var x:float=card.x
+		var y:float=card.y
 		var active:bool=state.can_act(i)
 		var picked:bool=i==(int(arena_anim.actor) if animating else selected_fighter)
 		var display_hero_hp:int=shown_hero_hp(i)
@@ -911,9 +933,10 @@ func draw_arena():
 		medallion(Vector2(x+45,y+59),34,picked)
 		var recoil:float=0
 		if animating and arena_anim.counter_damage.has(i) and arena_time+(.45 if arena_anim.get("enemy_only",false) else 0.0)>=1.04:recoil=sin((arena_time-1.04)*24)*5
-		unit(Vector2(x+45+recoil,y+91),i,0,false,.76,1.0)
+		var lunge:float=sin(clampf((visual_time-.10)/.29,0,1)*PI)*18 if animating and picked and FX.melee(arena_anim.style) else 0.0
+		unit(Vector2(x+45+recoil+lunge,y+91),i,0,false,.76,1.0)
 		txt(Campaign.HEROES[i].name,Vector2(x+86,y+30),18,GOLD if active else Color("#9c98a0"))
-		txt("ATK "+str(state.attack(i)),Vector2(x+86,y+54),15)
+		txt(("FRONT" if state.front_rank(i) else "TYŁ")+" • ATK "+str(state.attack(i)),Vector2(x+78,y+54),13)
 		txt("OBR "+str(state.defense(i))+"  SPD "+str(state.hero_speed(i)),Vector2(x+79,y+76),12)
 		hpbar(Vector2(x+12,y+108),180,float(display_hero_hp)/state.max_hp(i))
 		centered("%d / %d HP"%[display_hero_hp,state.max_hp(i)],Rect2(x+10,y+116,184,22),13)
@@ -938,6 +961,8 @@ func draw_arena():
 			unit(center_p+Vector2(recoil,0),f.art,0,true,1.10,-1.0)
 			if not alive:draw_rect(Rect2(x,125,w,278),Color(0,0,0,.62))
 			centered(str(n+1)+" • "+("CEL" if selected else "ŻYJE" if alive else "POKONANY")+(" / SPD "+str(state.foe_speed(n)) if state.initiative_mode and state.battle>=0 and alive else ""),Rect2(x+2,130,w-4,38),12,GOLD)
+			if state.initiative_mode and state.battle>=0 and alive:
+				centered("STRAŻ • BLOKUJE WRĘCZ" if state.enemy_guard(n) else "ZA STRAŻĄ" if state.has_enemy_guard() else "ODSŁONIĘTY",Rect2(x+3,164,w-6,25),11,GOLD if state.enemy_guard(n) else PAPER)
 			wrapped(f.name,Vector2(x+8,327),int(w-16),13)
 			hpbar(Vector2(x+9,363),w-18,float(shown)/f.hp,Color("#de736e"))
 			centered("%d/%d HP"%[shown,f.hp],Rect2(x+2,373,w-4,25),14)
@@ -948,7 +973,7 @@ func draw_arena():
 		var bob:float=roundf(sin(clock*2)*4)
 		var recoil:float=0
 		if animating and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*14
-		if animating and arena_anim.counter and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*64
+		if animating and arena_anim.counter and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*18
 		var art_pos:Vector2=enemy_pos+Vector2(recoil,0)
 		if Dungeon.is_battle(display_battle):
 			art(DUN_ENEMY_ART,Dungeon.art_index(Dungeon.from_battle(display_battle)),art_pos+Vector2(0,bob),3.7,-1.0)
@@ -971,11 +996,11 @@ func draw_arena():
 	if i>=0:
 		heading(Campaign.HEROES[i].name,Vector2(40,634),22,GOLD)
 		var special:Dictionary=state.weapon_skill(i)
-		var ready:bool=can_input
+		var ready:bool=can_input and state.can_act(i)
 		button("battle_basic",Rect2(38,646,384,74),"Atak podstawowy",ready and state.can_use_action(i,0),true)
 		button("battle_class",Rect2(448,646,384,74),Skills.SKILLS[i].name+(" • "+str(state.cooldowns[i])+" akcji" if state.cooldowns[i]>0 else " • GOTOWA"),ready and state.can_use_action(i,1),true)
 		button("battle_weapon",Rect2(858,646,384,74),"Brak specjalnej broni" if special.is_empty() else special.name+(" • "+str(state.weapon_cooldowns[i])+" akcji" if state.weapon_cooldowns[i]>0 else " • GOTOWA"),ready and state.can_use_action(i,2),true)
-		wrapped("Podstawowy cios. Ładuje zdolności.",Vector2(49,743),360,14)
+		wrapped(("Wróg osłonięty: wybierz obrońcę lub atak dystansowy." if not state.can_reach(i,0,state.foe_target) else "Dystans • tył +5%" if state.ranged_action(i,0) else "Wręcz • front +8%, tył −15%") if state.initiative_mode else "Podstawowy cios. Ładuje zdolności.",Vector2(49,743),360,14)
 		wrapped(Skills.SKILLS[i].desc,Vector2(461,743),360,14)
 		wrapped("Załóż rzadką broń poza walką." if special.is_empty() else special.desc,Vector2(871,743),360,14)
 	centered("AUTO analizuje legalne akcje i następny ruch." if state.auto_battle else "Każda jednostka ma jedną turę na rundę; kolejność ustala SPD." if state.initiative_mode else "Po każdej akcji zmienia się aktywny bohater.",Rect2(230,600,800,37),14,Color("#b0a7b3"))
@@ -1113,7 +1138,7 @@ func _draw():
 	for j in state.party.size():
 		var i:int=state.party[j]
 		if state.hp[i]>0:
-			objects.append({"p":battle_formation(j,state.position+offsets[j]),"kind":"hero","i":i})
+			objects.append({"p":follower_position(offsets[j]),"kind":"hero","i":i})
 	objects.sort_custom(func(a,b):return a.p.x+a.p.y<b.p.x+b.p.y)
 	var tp=iso(target)
 	if target.distance_to(state.position)>0.2 and state.battle<0:
@@ -1281,9 +1306,8 @@ func draw_dungeon_world():
 			objects.append({"p":t,"kind":"torch","i":0})
 	var offsets=[Vector2(0,0),Vector2(-.37,.32),Vector2(.35,-.3),Vector2(.1,.75),Vector2(.72,.1),Vector2(.55,.55)]
 	for j in state.party.size():
-		var pos:Vector2=state.position+offsets[j]
-		if not Dungeon.passable(di,Vector2i(pos.round())):pos=state.position+offsets[j]*.35
-		if state.hp[state.party[j]]>0:objects.append({"p":battle_formation(j,pos),"kind":"hero","i":state.party[j]})
+		var pos:Vector2=follower_position(offsets[j])
+		if state.hp[state.party[j]]>0:objects.append({"p":pos,"kind":"hero","i":state.party[j]})
 	objects.sort_custom(func(a,b):return a.p.x+a.p.y<b.p.x+b.p.y)
 	for obj in objects:
 		var p:Vector2=iso(obj.p)
@@ -1539,20 +1563,23 @@ func draw_modal():
 		"formation":
 			heading("Drużyna • "+str(state.party.size())+"/4",Vector2(214,157),27,GOLD)
 			button("party",Rect2(815,110,159,44),"Bohaterowie")
-			txt("Wybierz bohatera z rezerwy, potem miejsce aktywne." if state.at_settlement() else "Drużyna jest zablokowana do powrotu do osady.",Vector2(214,193),17,GOLD)
-			for j in state.PARTY_CAP:
-				var x:float=213+j*214
+			txt("Dotknij dwóch aktywnych miejsc, by zmienić szyk; rezerwa: podmień." if state.at_settlement() else "Drużyna jest zablokowana do powrotu do osady.",Vector2(214,193),17,GOLD)
+			for col in state.PARTY_CAP:
+				var j:int=[1,2,0,3][col]
+				var x:float=213+col*214
 				var i:int=state.party[j] if j<state.party.size() else -1
-				box(Rect2(x,209,204,182),Color("#322933"),GOLD if j==0 else Color("#887566"),16)
+				box(Rect2(x,209,204,182),Color("#322933"),GOLD if j in [0,3] or selected_active_slot==j else Color("#887566"),16)
 				if i>=0:
 					unit(Vector2(x+49,309),i,0,false,.83)
 					txt(Campaign.HEROES[i].name,Vector2(x+85,239),18,GOLD)
 					txt("HP "+str(state.max_hp(i)),Vector2(x+85,265),14)
 					txt("ATK "+str(state.attack(i)),Vector2(x+85,287),14)
 					txt("SPD "+str(state.hero_speed(i)),Vector2(x+85,309),14)
-					centered("FRONT" if j==0 else "AKTYWNY",Rect2(x+5,312,194,24),13)
-				else:centered("Wolne miejsce",Rect2(x+8,236,190,89),17)
-				button("swap:"+str(j),Rect2(x+9,340,186,42),"Podmień" if i>=0 else "Dodaj",state.at_settlement() and selected_reserve>=0 and j<=state.party.size(),true)
+					centered("FRONT • +2 OBR" if j in [0,3] else "TYŁ • dystans +5%",Rect2(x+5,312,194,24),13,GOLD)
+				else:
+					centered("Wolne miejsce",Rect2(x+8,236,190,89),17)
+					centered("FRONT" if j in [0,3] else "TYŁ",Rect2(x+5,312,194,24),13)
+				button("swap:"+str(j),Rect2(x+9,340,186,42),("Podmień" if i>=0 else "Dodaj") if selected_reserve>=0 else ("Wybrane" if selected_active_slot==j else "Przesuń" if selected_active_slot>=0 else "Wybierz") if i>=0 else "Wolne",state.at_settlement() and ((selected_reserve>=0 and j<=state.party.size()) or i>=0),true)
 			heading("Rezerwa",Vector2(214,422),21,GOLD)
 			var reserves:Array=state.owned.filter(func(n):return not state.party.has(n))
 			if reserves.is_empty():txt("Brak rezerwy. Zrekrutuj bohaterów w osadzie.",Vector2(214,467),17)
@@ -1566,7 +1593,7 @@ func draw_modal():
 				txt("SPD "+str(state.hero_speed(i)),Vector2(x+62,y+46),13)
 				button("reserve_pick:"+str(i),Rect2(x+8,y+56,148,30),"Wybrany" if selected_reserve==i else "Wybierz",state.at_settlement(),true)
 			if not state.at_settlement():button("home",Rect2(214,645,855,39),"Wróć do osady",true,true)
-			else:txt("Wyposażenie i talenty rezerwy pozostają zapisane.",Vector2(214,668),15)
+			else:txt("Front: ciosy wręcz +8%, OBR +2. Tył: dystans +5%, wręcz −15%; łucznicy omijają front.",Vector2(214,668),14)
 		"hero":
 			var i:int=selected_hero
 			var h:Dictionary=Campaign.HEROES[i]
@@ -2104,7 +2131,7 @@ func draw_modal():
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Wybieraj bohaterów w walce, rozwijaj ich atrybuty i talenty.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.6.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.7.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -2161,7 +2188,7 @@ func _input(event):
 		target=Frontier.nearest_walkable(pos,state.region)
 		modal=""
 		return
-	if modal!="" or state.battle>=0 or p.y<90 or p.y>640:return
+	if modal!="" or state.battle>=0 or not arena_anim.is_empty() or p.y<90 or p.y>640:return
 	if Rect2(22,108,352,107).has_point(p) or Rect2(1100,105,158,158).has_point(p): return
 	approaching_npc=false
 	approaching_discovery=-1
@@ -2222,6 +2249,8 @@ func action(id:String):
 				if state.dungeon>=0:setup_dungeon()
 				target=state.position
 				camera=state.position
+				world_path.clear()
+				world_path_goal=Vector2(-1,-1)
 				first_open=false
 				save_game()
 				backup_status="Zapis przywrócony."
@@ -2246,6 +2275,7 @@ func action(id:String):
 		"party": modal="party"
 		"formation":
 			selected_reserve=-1
+			selected_active_slot=-1
 			modal="formation"
 		"inventory":
 			selected_slot=0
@@ -2325,12 +2355,19 @@ func action(id:String):
 			var ok:bool=false
 			match words[0]:
 				"reserve_pick":
-					if state.at_settlement() and state.owned.has(i) and not state.party.has(i):selected_reserve=i
+					if state.at_settlement() and state.owned.has(i) and not state.party.has(i):
+						selected_reserve=i
+						selected_active_slot=-1
 					return
 				"swap":
 					if selected_reserve>=0:
 						ok=state.toggle_party(selected_reserve) if i==state.party.size() else state.swap_party(i,selected_reserve)
 						if ok:selected_reserve=-1
+					elif state.at_settlement() and i<state.party.size():
+						if selected_active_slot<0:selected_active_slot=i;return
+						if selected_active_slot==i:selected_active_slot=-1;return
+						ok=state.swap_slots(selected_active_slot,i)
+						selected_active_slot=-1
 				"frontier_site":
 					navigate_frontier(i)
 					return
@@ -2464,3 +2501,5 @@ func action(id:String):
 
 func center_camera():
 	camera=state.position
+	world_path.clear()
+	world_path_goal=Vector2(-1,-1)

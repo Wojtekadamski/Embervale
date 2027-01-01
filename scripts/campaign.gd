@@ -509,13 +509,68 @@ func weapon_skill(i:int)->Dictionary:
 	if i<0 or i>=HEROES.size():return {}
 	return Tactics.WEAPON_SKILLS.get(int(equipment[i*3]),{})
 
-func can_use_action(i:int,kind:int)->bool:
-	if not can_act(i):return false
+## Slots 1 and 4 face the enemy; slots 2 and 3 are the protected rear rank.
+func front_rank(i:int)->bool:
+	return party.find(i) in [0,3]
+
+func living_front()->Array:
+	return alive_heroes().filter(func(i):return front_rank(i))
+
+func living_rear()->Array:
+	return alive_heroes().filter(func(i):return not front_rank(i))
+
+func swap_slots(a:int,b:int)->bool:
+	if not at_settlement() or a==b or a<0 or b<0 or a>=party.size() or b>=party.size():return false
+	var i:int=party[a]
+	party[a]=party[b]
+	party[b]=i
+	return true
+
+func ranged_action(i:int,kind:int)->bool:
+	if kind==2:return int(equipment[i*3]) in [1,2,4]
+	if kind==1:return i in [0,1,2,3,5,6,8,9]
+	var w:int=equipment[i*3]
+	if w>=0:return w in [1,2,4]
+	return i in [1,2,3,6,8,9]
+
+func enemy_guard(j:int)->bool:
+	return frontier_active() and j>=0 and j<foe_hp.size() and foe_hp[j]>0 and group_foe(j).pattern=="guard"
+
+func has_enemy_guard()->bool:
+	return frontier_active() and live_foes().any(func(j):return enemy_guard(j))
+
+func can_reach(i:int,kind:int,j:int)->bool:
+	if not initiative_mode or not frontier_active():return true
+	if j<0 or j>=foe_hp.size() or foe_hp[j]<=0:return false
+	# Defenders intercept melee; bows, magic and support actions can reach over them.
+	return ranged_action(i,kind) or not has_enemy_guard() or enemy_guard(j)
+
+func can_use_action(i:int,kind:int,j:int=-1)->bool:
+	if not can_act(i) or not can_reach(i,kind,foe_target if j<0 else j):return false
 	match kind:
 		0:return true
 		1:return cooldowns[i]==0
 		2:return not weapon_skill(i).is_empty() and weapon_cooldowns[i]==0
 	return false
+
+func rank_damage(i:int,kind:int,damage:int)->int:
+	if not initiative_mode:return damage
+	if ranged_action(i,kind):return roundi(damage*1.05) if not front_rank(i) else damage
+	return roundi(damage*1.08) if front_rank(i) else roundi(damage*.85) if not living_front().is_empty() else damage
+
+func choose_enemy_target(e:Dictionary,alive:Array)->int:
+	if not initiative_mode:return alive[-1] if e.pattern=="flank" else alive[0]
+	var front:Array=living_front()
+	var rear:Array=living_rear()
+	if e.pattern=="flank" and not rear.is_empty():
+		# Ranged flankers aim at the most wounded backline hero.
+		rear.sort_custom(func(a,b):return float(hp[a])/max_hp(a)<float(hp[b])/max_hp(b))
+		return rear[0]
+	if front.is_empty():return alive[0]
+	# A living tank on the front line protects the other front-line attacker.
+	for i in front:
+		if i in [0,5]:return i
+	return front[0] if front.size()==1 else front[posmod(turn-1,front.size())]
 
 func cast_weapon(i:int)->int:
 	var weapon:int=equipment[i*3]
@@ -780,7 +835,8 @@ func take_action(i:int,kind:int)->bool:
 	var corrosion:int=5+int(talents[8])*3 if alive.has(8) else 0
 	var armor:int=maxi(0,int(e.armor)-corrosion-status("vulnerable"))
 	if e.pattern=="guard" and round_no%3==0:armor+=10
-	var dmg:int=maxi(1,d-armor)+bonus
+	if initiative_mode and frontier_active() and not enemy_guard(foe_target) and has_enemy_guard():armor+=3
+	var dmg:int=rank_damage(i,kind,maxi(1,d-armor)+bonus)
 	# The AI preview uses expected critical damage without touching the actual RNG.
 	if simulation:
 		dmg=roundi(dmg*(1.0+critical_chance(i)*.005))
@@ -1275,11 +1331,12 @@ func enemy_response(e:Dictionary,alive:Array,round_passives:bool=true)->String:
 	var before_hp:Array=hp.duplicate()
 	counter_pattern=String(e.pattern)
 	if not frontier_active():counter_foe_id=0
-	var target:int=alive[-1] if e.pattern=="flank" else alive[0]
+	var target:int=choose_enemy_target(e,alive)
 	var frost:int=0
 	if turn%3==0:
 		for i in alive:frost+=effect_power(i,"frost")
-	var hit:int=maxi(1,int(e.atk)-defense(target)-effect_power(target,"ward")-mini(25,frost)-status("shield")-status("slow"))
+	var cover:int=2 if initiative_mode and front_rank(target) else 0
+	var hit:int=maxi(1,int(e.atk)-defense(target)-cover-effect_power(target,"ward")-mini(25,frost)-status("shield")-status("slow"))
 	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
 	last_hit=hit
 	var pattern:String=""

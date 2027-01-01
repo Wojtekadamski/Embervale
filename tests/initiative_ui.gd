@@ -39,6 +39,18 @@ func run():
 		fail("active formation overview")
 		return
 	await snap("four-heroes")
+	# Tap two active places (rear left, front right) to change rank, then restore.
+	var original:Array=game.state.party.duplicate()
+	await tap(298,359)
+	await tap(730,359)
+	if game.state.party[0]!=original[1] or game.state.party[1]!=original[0]:
+		fail("active rank swap touch")
+		return
+	await tap(298,359)
+	await tap(730,359)
+	if game.state.party!=original:
+		fail("restore rank touch")
+		return
 	await tap(298,510)
 	await tap(949,359)
 	if not game.state.party.has(4) or game.state.party.has(3):
@@ -53,6 +65,8 @@ func run():
 	var before:Array=game.state.party.duplicate()
 	await tap(298,510)
 	await tap(949,359)
+	await tap(298,359)
+	await tap(730,359)
 	if game.state.party!=before or game.selected_reserve>=0:
 		fail("cannot swap outside settlement")
 		return
@@ -84,7 +98,8 @@ func run():
 	# Try selecting the wrong hero; initiative remains authoritative.
 	var wrong:int=game.state.party[0] if game.state.party[0]!=first else game.state.party[1]
 	var j:int=game.state.party.find(wrong)
-	await tap(150+(j%3)*214,270+floori(j/3.0)*168)
+	var card:Vector2=game.arena_card_origin(j)
+	await tap(card.x+105,card.y+70)
 	if game.selected_fighter!=first:
 		fail("out of order selection")
 		return
@@ -122,6 +137,38 @@ func run():
 	await tap(410,50)
 	if game.state.auto_battle:
 		fail("AUTO stopped")
+		return
+	# Production screen must disable a melee attack against a protected backline.
+	await wait_anim()
+	game.set_process(false)
+	game.state.initiative_order=[0,1,2,4,100,101,102]
+	game.state.initiative_index=0
+	game.selected_fighter=0
+	game.state.foe_hp=[1000,1000,1000]
+	game.state.enemy_hp=1000
+	game.state.select_foe(1)
+	game.queue_redraw()
+	await process_frame
+	await process_frame
+	if game.buttons.any(func(b):return b.id=="battle_basic"):
+		fail("protected target must disable melee button")
+		return
+	var actions_before:int=game.state.action_count
+	await tap(200,682)
+	if game.state.action_count!=actions_before:
+		fail("touch cannot attack protected target")
+		return
+	await tap(810,250)
+	game.queue_redraw()
+	await process_frame
+	await process_frame
+	if game.state.foe_target!=0 or not game.buttons.any(func(b):return b.id=="battle_basic"):
+		fail("guard reachable by touch")
+		return
+	await snap("tactical-guard")
+	await tap(200,682)
+	if game.state.action_count!=actions_before+1:
+		fail("legal melee action on guard")
 		return
 	print("EMBER_INIT_UI_PASS")
 	quit(0)

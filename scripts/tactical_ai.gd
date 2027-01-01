@@ -8,8 +8,8 @@ static func legal(c)->Array:
 	var targets:Array=c.live_foes() if c.frontier_active() else [0]
 	for hero in c.party:
 		for kind in 3:
-			if not c.can_use_action(hero,kind):continue
-			for target in targets:actions.append({"hero":hero,"kind":kind,"target":target})
+			for target in targets:
+				if c.can_use_action(hero,kind,target):actions.append({"hero":hero,"kind":kind,"target":target})
 	return actions
 
 static func simulate(c,a:Dictionary):

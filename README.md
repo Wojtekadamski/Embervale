@@ -2,6 +2,13 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.7.0-alpha — Szyk taktyczny i kolizje
+
+- **Front i tył:** w panelu Drużyna aktywne miejsca są podzielone na dwie linie. Dotknij dwóch aktywnych miejsc w osadzie, aby zamienić bohaterów; dotychczasowe podmienianie rezerwy nadal działa. Front: +8% obrażeń w zwarciu i −2 obrażenia od bezpośrednich trafień. Tył: +5% obrażeń dystansowych, −15% obrażeń wręcz, dopóki żyje front. Po upadku frontu tył zostaje odsłonięty. Strażnik i paladyn na froncie chronią innych; wrodzy łucznicy celują w najbardziej rannego bohatera tylnej linii.
+- Żyjący wrogi obrońcy blokują ataki wręcz na pozostałe jednostki; dystans i zdolności wsparcia omijają osłonę z dodatkowym +3 pancerza celu. Typ ataku podstawowego wynika z założonej broni, a bez niej z klasy. Niedostępne akcje są blokowane w modelu, interfejsie i AUTO. Kolejka SPD nie zmienia się. Zapis v13 i wszystkie dotychczasowe postacie, przedmioty i postęp pozostają zgodne.
+- Jedna siatka kolizji dla ruchu dotykowego, myszy, klawiatury i kontrolera: skały, drzewa, budynki podstawowe, bariery i ściany lochów. Ścieżki A* omijają przeszkody, bez skrótu przez stare obszary i bez dopisywania bezpośredniego kroku do nieosiągalnego celu. Przejścia pozostają otwarte, wszystkie cele są osiągalne; logiczna siatka nie przechowuje grafik ani nie odkrywa mgły wojny. Sprawdzanie segmentów zapobiega przeskakiwaniu przez róg lub przeszkodę po długiej klatce. Drużyna zwęża szyk w przesmykach, nie rozpoczyna walki przez mur, ruch zamrożony także podczas końcowej animacji. W turowym widoku walki animacje wręcz nie przesuwają całego bohatera przez dekoracje; cios to animacja w miejscu i efekt trafienia.
+- Testy obejmują 4 pełne siatki 200×200, osiągalność wszystkich 1176 celów pogranicza, lochy i zmianę celu w trakcie ruchu, blokadę ruchu podczas walki, szyk, przebicie osłony, AI, pełną kampanię oraz realne uruchomienie APK.
+
 ## 1.6.0-alpha — Inicjatywa i czteroosobowa drużyna
 
 - Każda żywa jednostka (bohater i każdy z wrogów w oddziale) ma jedną własną turę w rundzie. Kolejka ustalana na początku rundy malejąco według **SPD**, remisy są stabilne. Polegli są pomijani. Wróg wykonuje swoją turę automatycznie, gracz w swojej wybiera atak i cel, a AUTO symuluje również nadchodzące tury wrogów. Nie ma już ręcznego wyboru kolejnego atakującego bohatera; efekty i leczenie cykliczne kończą się raz na rundę, nie przy każdym kontrataku.
@@ -186,6 +193,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 11. [x] 200×200, fragmenty mapy i mgła wojny, cztery większe lochy (1.4.0).
 12. [x] Animacje starć i taktyczne AUTO (1.5.0).
 13. [x] Inicjatywa SPD, osobne tury wszystkich jednostek i czteroosobowa drużyna zarządzana w osadzie (1.6.0).
+14. [x] Taktyczny szyk dwóch linii, osłona obrońców i spójna kolizja terenu (1.7.0).
 14. [ ] Kolejne krainy.
 15. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
