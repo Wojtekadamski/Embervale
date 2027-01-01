@@ -5,6 +5,11 @@ PKG=pl.wojtekadamski.embervale
 mkdir -p screenshots
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard || true
+# Cold-launch in the app's documented landscape orientation, avoiding the emulator's launcher
+# configuration-change race (all boot, intro and updater identity assertions remain mandatory).
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+sleep 1
 adb install -r "$APK"
 adb logcat -c
 ACT=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$PKG" | tr -d '\r' | tail -n 1)

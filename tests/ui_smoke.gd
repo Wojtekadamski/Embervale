@@ -416,11 +416,38 @@ func run():
 		return
 	await process_frame
 	await process_frame
+	# Expanded dungeon atlas and guide, including a reachable deep chamber.
+	await tap(1170,294)
+	if game.modal!="dungeon_atlas":
+		fail("expanded dungeon map")
+		return
+	await snap("dungeon-atlas")
+	await tap(884,460)
+	if game.modal!="" or game.dungeon_path.is_empty():
+		fail("dungeon guide")
+		return
+	var dd=preload("res://scripts/dungeon_data.gd")
+	game.state.position=Vector2(20,5)
+	game.target=game.state.position
+	game.camera=game.state.position
+	game.dungeon_path.clear()
+	await process_frame
+	await process_frame
+	if not game.state.dungeon_chests.has(dd.chest_ids(0)[-1]):
+		fail("deep side chamber treasure")
+		return
+	await snap("deep-dungeon")
 	await tap(1164,704)
 	if game.state.dungeon!=-1:
 		fail("leave dungeon")
 		return
 	# Large map, pathfinding across natural barriers, new site and camp.
+	game.state.position=Vector2(15,7)
+	game.target=game.state.position
+	game.camera=game.state.position
+	game.state.reveal_world()
+	await process_frame
+	await process_frame
 	await tap(1170,294)
 	await tap(883,131)
 	if game.modal!="atlas":
@@ -429,8 +456,8 @@ func run():
 	await snap("atlas")
 	var frontier=preload("res://scripts/frontier_data.gd")
 	var site:Vector2=game.state.point(frontier.site(0).pos)
-	var cell:float=game.ATLAS_RECT.size.x/60
-	var atlas_point:Vector2=game.ATLAS_RECT.position+site*cell+Vector2.ONE*cell*.5
+	var cell:float=game.ATLAS_RECT.size.x/game.atlas_size()
+	var atlas_point:Vector2=game.atlas_p(site)+Vector2.ONE*cell*.5
 	await tap(atlas_point.x,atlas_point.y)
 	if game.approaching_frontier!=0:
 		fail("atlas waypoint")
@@ -502,6 +529,60 @@ func run():
 		fail("group victory after both foes")
 		return
 	await tap(640,610)
+	# Overview zooms to a far sector without revealing it. Travel loads bounded visual chunks.
+	await tap(1170,294)
+	await tap(883,131)
+	await tap(884,238)
+	if game.atlas_sector!=-1:
+		fail("overview zoom")
+		return
+	await snap("world-overview")
+	var far_id:int=frontier.sector_ids(0,15)[0]
+	var far:Vector2=game.state.point(frontier.site(far_id).pos)
+	if game.state.is_explored(0,far):
+		fail("unexplored far sector exposed")
+		return
+	var far_sector_point:Vector2=game.atlas_p(far)
+	await tap(far_sector_point.x,far_sector_point.y)
+	if game.atlas_sector!=15:
+		fail("overview selects sector")
+		return
+	far_sector_point=game.atlas_p(far)+Vector2(2,2)
+	await tap(far_sector_point.x,far_sector_point.y)
+	if game.modal!="" or game.target.distance_to(far)>2:
+		fail("journey into fog")
+		return
+	game.target=far
+	for step in range(2200):
+		game.move_world(.2)
+		game.state.reveal_world()
+		if not frontier.passable(Vector2i(game.state.position.round()),0):
+			fail("deep wilderness impassable terrain crossed")
+			return
+		if game.state.position.distance_to(far)<.06:break
+	if game.state.position.distance_to(far)>.2 or not game.state.is_explored(0,far):
+		fail("far camp route")
+		return
+	game.camera=game.state.position
+	game.local_decorations()
+	if game.chunk_cache.size()>25:
+		fail("unbounded chunk cache")
+		return
+	await process_frame
+	await process_frame
+	await snap("far-world")
+	await tap(1170,294)
+	await tap(883,131)
+	far_sector_point=game.atlas_p(far)+Vector2(2,2)
+	await tap(far_sector_point.x,far_sector_point.y)
+	if game.modal!="frontier_site":
+		fail("far camp interaction")
+		return
+	await tap(778,502)
+	if not game.state.frontier_sites.has(far_id):
+		fail("far camp discovered")
+		return
+	await tap(1032,130)
 	# Choose actual story branch through NPC dialogue, earn unlock and travel.
 	game.state.defeated.append_array([7,10,11])
 	game.state.quest=5

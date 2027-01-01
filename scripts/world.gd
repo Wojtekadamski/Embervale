@@ -74,6 +74,9 @@ var world_path:Array=[]
 var world_path_goal:Vector2=Vector2(-1,-1)
 var arena_hit_foe:int=0
 const ATLAS_RECT=Rect2(235,209,456,456)
+var atlas_sector:int=0
+var chunk_cache:Dictionary={}
+var chunk_realm:int=-1
 
 var selected_discovery:int=-1
 var selected_slot:int=0
@@ -95,7 +98,6 @@ const ROUTES=[
 
 func _ready():
 	texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
-	world_nav=Frontier.grid()
 	build_decorations()
 	update_checker=preload("res://scripts/update_check.gd").new()
 	add_child(update_checker)
@@ -111,6 +113,7 @@ func _ready():
 	else:
 		nav_realm=state.region
 		world_nav=Frontier.grid(nav_realm)
+	state.reveal_world()
 	if first_open: modal="intro"
 	print("EMBER_BOOT_READY")
 	queue_redraw()
@@ -222,7 +225,7 @@ func _process(dt):
 				var names={"gold":"złota","wood":"drewna","stone":"kamienia"}
 				tell("+%d %s"%[r.amount,names[r.type]])
 				save_game()
-		for i in range(state.region*8,state.region*8+8):
+		for i in Frontier.near_ids(state.region,state.position,2):
 			if state.gather_frontier(i):
 				var cache:Dictionary=Frontier.cache(i)
 				tell("Zapasy pogranicza: +%d"%cache.amount)
@@ -233,11 +236,12 @@ func _process(dt):
 				target=state.position
 				break
 		if modal=="" and state.battle<0:
-			for i in range(state.region*8,state.region*8+8):
+			for i in Frontier.near_ids(state.region,state.position,2):
 				if state.begin_frontier(i):
 					target=state.position
 					break
 	if state.battle<0:
+		state.reveal_world()
 		var completed_before:int=state.completed_orders
 		state.produce(dt)
 		if state.completed_orders>completed_before:
@@ -251,7 +255,7 @@ func _process(dt):
 	queue_redraw()
 
 func move_world(dt:float):
-	if nav_realm!=state.region:
+	if world_nav==null or nav_realm!=state.region:
 		nav_realm=state.region
 		world_nav=Frontier.grid(nav_realm)
 		world_path.clear()
@@ -283,7 +287,7 @@ func move_world(dt:float):
 
 func frontier_group_visible(i:int)->bool:
 	var tracked:Dictionary=state.task_target(state.tracked_task)
-	return i%8!=3 or state.position.distance_to(Campaign.point(Frontier.group(i).pos))<=4.5 or (not tracked.done and tracked.kind=="frontier_enemy" and tracked.id==i)
+	return Frontier.local(i)!=3 or state.position.distance_to(Campaign.point(Frontier.group(i).pos))<=4.5 or (not tracked.done and tracked.kind=="frontier_enemy" and tracked.id==i)
 
 func frontier_site_visible(i:int)->bool:
 	var d:Dictionary=Frontier.site(i)
@@ -345,15 +349,15 @@ func move_dungeon(dt:float):
 	if is_walking:
 		var v=state.position-before
 		if absf(v.x-v.y)>.005:hero_facing=signf(v.x-v.y)
-	for i in range(state.dungeon*3,state.dungeon*3+3):
+	for i in Dungeon.trap_ids(state.dungeon):
 		if state.trigger_trap(i):
 			tell("Pułapka! Drużyna traci %d HP."%Dungeon.TRAPS[i].damage)
 			save_game()
-	for i in range(state.dungeon*2,state.dungeon*2+2):
+	for i in Dungeon.chest_ids(state.dungeon):
 		if state.open_chest(i):
 			tell("Skrzynia • Łup: "+Loot.ITEMS[state.last_loot].name)
 			save_game()
-	for i in range(state.dungeon*4,state.dungeon*4+4):
+	for i in Dungeon.enemy_ids(state.dungeon):
 		if state.begin_dungeon(i):
 			dungeon_path.clear()
 			target=state.position
@@ -476,7 +480,7 @@ func add_road(nav:AStarGrid2D,r:int,a:Vector2,b:Vector2):
 
 func prepare_roads():
 	for r in 4:
-		var nav:AStarGrid2D=Frontier.grid(r)
+		var nav:AStarGrid2D=Frontier.grid(r,60)
 		var route:Array=ROUTES[r]
 		for j in range(route.size()-1):add_road(nav,r,route[j],route[j+1])
 		var prev:Vector2=route[-1]
@@ -495,55 +499,66 @@ func prepare_roads():
 			add_road(nav,r,nearest,landmark)
 
 func path_at(p:Vector2,r:int)->bool:
-	return road_cells[r].has(Vector2i(p.round()))
+	if p.x<60 and p.y<60:return road_cells[r].has(Vector2i(p.round()))
+	# Sector roads are generated from local coordinates, not a pre-rendered giant map.
+	return absi(posmod(roundi(p.x),50)-25)<=1 or absi(posmod(roundi(p.y),50)-25)<=1
 
 func terrain_kind(x:int,y:int,r:int)->int:
-	var key=Vector2i(x,y)
-	if path_tiles[r].has(key):return path_tiles[r][key]
 	var h:int=posmod(x*7919+y*6323+x*y*113,29)
-	var kind:int=0
-	if x>=1 and y>=1 and x<N-1 and y<N-1 and not Frontier.passable(Vector2i(x,y),r):kind=3
-	elif x<=0 or y<=0 or x>=N-1 or y>=N-1:
-		kind=2 if h%5==0 else 0
-	elif path_at(Vector2(x,y),r):kind=1
-	elif (x>=18 and y>=14 and x<24 and y<24) or (x>=38 and y>=25 and h%4==0):kind=2
-	elif h%13==0:kind=2
-	path_tiles[r][key]=kind
-	return kind
+	if x>=1 and y>=1 and x<N-1 and y<N-1 and not Frontier.passable(Vector2i(x,y),r):return 3
+	if x<=0 or y<=0 or x>=N-1 or y>=N-1:return 2 if h%5==0 else 0
+	if path_at(Vector2(x,y),r):return 1
+	if (x>=18 and y>=14 and x<24 and y<24) or (x>=38 and y>=25 and h%4==0) or h%13==0:return 2
+	return 0
 
 func build_decorations():
 	prepare_roads()
-	var houses=[Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)]
-	for r in range(Campaign.REGIONS.size()):
-		var reserved:Array=[Vector2(4,4),Campaign.NPC_POS,Vector2(3,2)]
-		if r<Dungeon.MAPS.size():reserved.append(Campaign.point(Dungeon.MAPS[r].entry))
-		if r==0:reserved.append_array(houses)
-		for i in range(r*8,r*8+8):reserved.append(Campaign.point(Campaign.RESOURCES[i].pos))
-		for i in range(r*4,r*4+4):
-			reserved.append(Campaign.point(Campaign.ENEMIES[i].pos))
-			reserved.append(Campaign.point(Campaign.DISCOVERIES[i].pos))
-		for i in range(r*8,r*8+8):
-			reserved.append(Campaign.point(Frontier.site(i).pos))
-			reserved.append(Campaign.point(Frontier.group(i).pos))
-			reserved.append(Campaign.point(Frontier.cache(i).pos))
-		for x in range(-10,N+10):
-			for y in range(-10,N+10):
-				var p=Vector2(x,y)
-				var outside:bool=x<1 or y<1 or x>N-2 or y>N-2
-				var kind:int=terrain_kind(x,y,r)
-				if kind==3:continue
-				if reserved.any(func(q):return p.distance_to(q)<1.02):continue
-				var h:int=posmod(x*539+y*673+x*y*193+r*73,37)
-				if outside:
-					if h<17:decorations[r].append({"p":p,"kind":"tree","i":h})
-					elif h<24:decorations[r].append({"p":p,"kind":"decor","i":10 if h%2==0 else 9})
-				elif kind!=1:
-					if h<5 and (p.distance_to(Vector2(4,4))>3.1):decorations[r].append({"p":p,"kind":"tree","i":h})
-					elif h<10:decorations[r].append({"p":p,"kind":"decor","i":9 if h%2==0 else 10})
-					elif h==13:decorations[r].append({"p":p,"kind":"decor","i":4 if r==2 else 8})
-		# Small details near the settlement, not additional obstacles.
-		if r==0:
-			decorations[r].append_array([{"p":Vector2(2.0,4.5),"kind":"decor","i":8},{"p":Vector2(6.7,3.0),"kind":"decor","i":7},{"p":Vector2(4.0,8.0),"kind":"decor","i":11}])
+	chunk_cache.clear()
+	chunk_realm=-1
+
+func make_chunk(cx:int,cy:int,r:int)->Array:
+	var props:Array=[]
+	var middle:Vector2=Vector2(cx*Frontier.CHUNK+5,cy*Frontier.CHUNK+5)
+	var reserved:Array=[Vector2(4,4),Campaign.NPC_POS,Vector2(3,2)]
+	if r<Dungeon.MAPS.size():reserved.append(Campaign.point(Dungeon.MAPS[r].entry))
+	if r==0:reserved.append_array([Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)])
+	for i in range(r*8,r*8+8):reserved.append(Campaign.point(Campaign.RESOURCES[i].pos))
+	for i in range(r*4,r*4+4):
+		reserved.append(Campaign.point(Campaign.ENEMIES[i].pos))
+		reserved.append(Campaign.point(Campaign.DISCOVERIES[i].pos))
+	for i in Frontier.near_ids(r,middle,12):
+		reserved.append(Campaign.point(Frontier.site(i).pos))
+		reserved.append(Campaign.point(Frontier.group(i).pos))
+		reserved.append(Campaign.point(Frontier.cache(i).pos))
+	for x in range(cx*Frontier.CHUNK,(cx+1)*Frontier.CHUNK):
+		for y in range(cy*Frontier.CHUNK,(cy+1)*Frontier.CHUNK):
+			var p=Vector2(x,y)
+			var outside:bool=x<1 or y<1 or x>N-2 or y>N-2
+			var kind:int=terrain_kind(x,y,r)
+			if kind==3 or reserved.any(func(q):return p.distance_to(q)<1.02):continue
+			var h:int=posmod(x*539+y*673+x*y*193+r*73,37)
+			if outside and h<17:props.append({"p":p,"kind":"tree","i":h})
+			elif kind!=1:
+				if h<5 and p.distance_to(Vector2(4,4))>3.1:props.append({"p":p,"kind":"tree","i":h})
+				elif h<10:props.append({"p":p,"kind":"decor","i":9 if h%2==0 else 10})
+				elif h==13:props.append({"p":p,"kind":"decor","i":4 if r==2 else 8})
+	return props
+
+func local_decorations()->Array:
+	if chunk_realm!=state.region:
+		chunk_realm=state.region
+		chunk_cache.clear()
+	var current:Dictionary={}
+	var result:Array=[]
+	for cy in range(floori((camera.y-15)/Frontier.CHUNK),floori((camera.y+15)/Frontier.CHUNK)+1):
+		for cx in range(floori((camera.x-15)/Frontier.CHUNK),floori((camera.x+15)/Frontier.CHUNK)+1):
+			var key=Vector2i(cx,cy)
+			var props:Array=chunk_cache.get(key,[])
+			if not chunk_cache.has(key):props=make_chunk(cx,cy,state.region)
+			current[key]=props
+			result.append_array(props)
+	chunk_cache=current
+	return result
 
 func grass_cell(x:int,y:int):
 	var p=iso(Vector2(x,y))
@@ -669,7 +684,7 @@ func effect(p:Vector2,enemy_id:int):
 	var f:float=clampf(flash/0.42,0,1)
 	var c:Color=Color("#bfe9ff") if state.region==1 else Color("#ffd487")
 	if not state.last_casts.is_empty():c=Color(Skills.SKILLS[state.last_casts[-1]].color)
-	var h:float=float(DUN_HEIGHTS[enemy_id-Campaign.ENEMIES.size()] if enemy_id>=Campaign.ENEMIES.size() else ENEMY_HEIGHTS[enemy_id])
+	var h:float=float(DUN_HEIGHTS[Dungeon.art_index(Dungeon.from_battle(enemy_id))] if Dungeon.is_battle(enemy_id) else ENEMY_HEIGHTS[clampi(enemy_id,0,ENEMY_HEIGHTS.size()-1)])
 	var q:Vector2=p+Vector2(0,-h*0.75)
 	for j in range(8):
 		var angle:float=j*TAU/8.0
@@ -789,7 +804,7 @@ func draw_arena():
 		shadow(enemy_pos,100)
 		var bob:float=roundf(sin(clock*2)*4)
 		if state.battle>=Campaign.ENEMIES.size():
-			art(DUN_ENEMY_ART,state.battle-Campaign.ENEMIES.size(),enemy_pos+Vector2(0,bob),3.7,-1.0)
+			art(DUN_ENEMY_ART,Dungeon.art_index(Dungeon.from_battle(state.battle)),enemy_pos+Vector2(0,bob),3.7,-1.0)
 		else:
 			unit(enemy_pos,state.battle,bob,true,2.4,-1.0)
 	var label:String=state.enemy_intent()
@@ -878,7 +893,7 @@ func _draw():
 		if q.x>-170 and q.x<1450 and q.y>-120 and q.y<920:
 			glow(q,90+5*sin(clock*4+q.x),Color(1.0,.50,.20,.43))
 			objects.append({"p":light_pos,"kind":"torch","i":0})
-	for prop in decorations[state.region]:
+	for prop in local_decorations():
 		if absf(prop.p.x-camera.x)>15 or absf(prop.p.y-camera.y)>15:continue
 		var q:Vector2=iso(prop.p)
 		if q.x>-140 and q.x<1420 and q.y>-100 and q.y<940:objects.append(prop)
@@ -907,7 +922,7 @@ func _draw():
 			objects.append({"p":Campaign.point(Campaign.RESOURCES[i].pos),"kind":"resource","i":i})
 	for i in Campaign.ENEMIES.size():
 		if Campaign.enemy_region(i)==state.region and not state.defeated.has(i): objects.append({"p":Campaign.point(Campaign.ENEMIES[i].pos),"kind":"enemy","i":i})
-	for i in range(state.region*8,state.region*8+8):
+	for i in Frontier.near_ids(state.region,camera,16):
 		if not state.frontier_defeated.has(i) and frontier_group_visible(i):objects.append({"p":Campaign.point(Frontier.group(i).pos),"kind":"frontier_enemy","i":i})
 		if frontier_site_visible(i):objects.append({"p":Campaign.point(Frontier.site(i).pos),"kind":"frontier_site","i":i})
 		if not state.frontier_caches.has(i):objects.append({"p":Campaign.point(Frontier.cache(i).pos),"kind":"frontier_cache","i":i})
@@ -1055,7 +1070,7 @@ func draw_dungeon_world():
 			if p.x<-100 or p.x>1380 or p.y<-100 or p.y>900:continue
 			if Dungeon.passable(di,t):
 				var art_idx:int=posmod(x*31+y*73,4)
-				draw_texture_rect_region(TERRAIN_ART,Rect2(p-Vector2(60,30),Vector2(120,60)),Rect2(art_idx*60,(di*4+2)*30,60,30),Color("#cfbecf"))
+				draw_texture_rect_region(MARSH_TERRAIN if di==3 else TERRAIN_ART,Rect2(p-Vector2(60,30),Vector2(120,60)),Rect2(art_idx*60,(2 if di==3 else di*4+2)*30,60,30),Color("#cfbecf"))
 				if (x+y)%7==0:
 					glow(p,64,Color(.75,.46,.24,.14))
 			else:
@@ -1064,7 +1079,7 @@ func draw_dungeon_world():
 					if Dungeon.passable(di,t+v):adjacent=true
 				if adjacent:
 					objects.append({"p":Vector2(t),"kind":"wall","i":0})
-	for i in range(di*3,di*3+3):
+	for i in Dungeon.trap_ids(di):
 		var pos=Campaign.point(Dungeon.TRAPS[i].pos)
 		var p=iso(pos)
 		shape(p,Vector2(31,16),Color("#594449") if not state.dungeon_traps.has(i) else Color("#363139"))
@@ -1073,9 +1088,9 @@ func draw_dungeon_world():
 			var c:Color=Color("#b09d8f") if not state.dungeon_traps.has(i) else Color("#615258")
 			poly([Vector2(x-3,p.y+5),Vector2(x,p.y-9),Vector2(x+3,p.y+5)],c)
 		if not state.dungeon_traps.has(i):centered("!",Rect2(p+Vector2(-10,-35),Vector2(20,20)),16,Color("#e79b74"))
-	for i in range(di*2,di*2+2):
+	for i in Dungeon.chest_ids(di):
 		if not state.dungeon_chests.has(i):objects.append({"p":Campaign.point(Dungeon.CHESTS[i].pos),"kind":"chest","i":i})
-	for i in range(di*4,di*4+4):
+	for i in Dungeon.enemy_ids(di):
 		if not state.dungeon_defeated.has(i):objects.append({"p":Campaign.point(Dungeon.ENEMIES[i].pos),"kind":"denemy","i":i})
 	for t in [Vector2(2,2),Vector2(4,4),Vector2(11,3),Vector2(3,12),Vector2(13,13)]:
 		if Dungeon.passable(di,Vector2i(t)):
@@ -1098,7 +1113,7 @@ func draw_dungeon_world():
 				poly([top+Vector2(0,29),top+Vector2(58,0),p+Vector2(58,0),p+Vector2(0,29)],Color("#1c202b"))
 				shape(top,Vector2(58,29),Color("#45434d"))
 				var tex:int=posmod(roundi(obj.p.x)*7+roundi(obj.p.y)*13,4)
-				draw_texture_rect_region(TERRAIN_ART,Rect2(top-Vector2(58,29),Vector2(116,58)),Rect2(tex*60,(di*4+2)*30,60,30),Color("#87808b"))
+				draw_texture_rect_region(MARSH_TERRAIN if di==3 else TERRAIN_ART,Rect2(top-Vector2(58,29),Vector2(116,58)),Rect2(tex*60,(2 if di==3 else di*4+2)*30,60,30),Color("#87808b"))
 				# Sloping mortar courses and staggered blocks, not flat monoliths.
 				for row in range(1,3):
 					var left:Vector2=top+Vector2(-58,row*9)
@@ -1133,10 +1148,10 @@ func draw_dungeon_world():
 			"denemy":
 				var facing:float=signf(iso(state.position).x-p.x)
 				if facing==0:facing=1
-				art(DUN_ENEMY_ART,i,p,1.5,facing,Color("#dbcede"))
-				var h:float=float(DUN_HEIGHTS[i])*1.5
+				art(DUN_ENEMY_ART,Dungeon.art_index(i),p,1.5,facing,Color("#dbcede"))
+				var h:float=float(DUN_HEIGHTS[Dungeon.art_index(i)])*1.5
 				var e:Dictionary=Dungeon.ENEMIES[i]
-				var active:bool=state.battle==Campaign.ENEMIES.size()+i
+				var active:bool=state.battle==Dungeon.battle_id(i)
 				hpbar(p+Vector2(-30,-h-9),60,float(state.enemy_hp)/e.hp if active else 1,Color("#e57c73"))
 				add_label(e.name,Rect2(p+Vector2(-120,-h-38),Vector2(240,26)),Color("#482931"),Color("#d2a183"),13)
 				if state.battle<0:buttons.append({"id":"denemy:"+str(i),"rect":Rect2(p+Vector2(-53,-h-6),Vector2(106,h+15))})
@@ -1147,7 +1162,25 @@ func draw_dungeon_world():
 	if modal!="":draw_modal()
 
 func map_point(pos:Vector2,center:Vector2)->Vector2:
-	return center+Vector2((pos.x-pos.y)*1.02,(pos.x+pos.y-(N-1))*1.02)
+	var rel:Vector2=pos-state.position
+	var v:Vector2=Vector2(rel.x-rel.y,rel.x+rel.y)*1.5
+	if v.length()>58:v=v.normalized()*58
+	return center+v
+
+func map_visible(pos:Vector2)->bool:
+	return pos.distance_to(state.position)<=27 and state.is_explored(state.region,pos)
+
+func atlas_origin()->Vector2:
+	return Vector2.ZERO if atlas_sector<0 else Frontier.sector_origin(atlas_sector)
+
+func atlas_size()->int:
+	return Frontier.SIZE if atlas_sector<0 else 50
+
+func atlas_p(pos:Vector2)->Vector2:
+	return ATLAS_RECT.position+(pos-atlas_origin())*(ATLAS_RECT.size.x/atlas_size())
+
+func atlas_contains(pos:Vector2)->bool:
+	return Rect2(atlas_origin(),Vector2.ONE*atlas_size()).has_point(pos)
 
 func draw_hud():
 	# Separate sculpted crest, resources, experience and circular actions;
@@ -1177,13 +1210,13 @@ func draw_hud():
 	var quest_rect=Rect2(22,108,352,107)
 	box(quest_rect,Color("#352b2d"),Color("#a48a61"),22)
 	icon(8,Vector2(52,142),1.0)
-	heading("LOCH  "+str(state.dungeon_defeated.filter(func(n):return Dungeon.enemy_dungeon(n)==state.dungeon).size())+"/4" if state.dungeon>=0 else "AKT  "+str(state.region+1)+"/4",Vector2(83,138),17,GOLD)
+	heading("LOCH  "+str(state.dungeon_defeated.filter(func(n):return Dungeon.enemy_dungeon(n)==state.dungeon).size())+"/10" if state.dungeon>=0 else "AKT  "+str(state.region+1)+"/4",Vector2(83,138),17,GOLD)
 	var pinned:Dictionary=state.task_target(state.tracked_task)
 	var objective:String=pinned.goal
 	if not pinned.done and pinned.region!=state.region:objective="Cel: "+Campaign.REGIONS[pinned.region].name
 	if state.dungeon>=0:objective="Loch ukończony!" if state.dungeon_cleared(state.dungeon) else "Pokonaj strażników i bossa."
 	wrapped(objective,Vector2(42,160),312,15,PAPER,19)
-	txt("Skrzynie "+str(state.dungeon_chests.filter(func(i):return Dungeon.chest_dungeon(i)==state.dungeon).size())+"/2  •  pułapki na planszy" if state.dungeon>=0 else "Dotknij: kronika i lista zadań",Vector2(42,201),14,Color("#c4b498"))
+	txt("Skrzynie "+str(state.dungeon_chests.filter(func(i):return Dungeon.chest_dungeon(i)==state.dungeon).size())+"/5  •  pułapki na planszy" if state.dungeon>=0 else "Dotknij: kronika i lista zadań",Vector2(42,201),14,Color("#c4b498"))
 	if state.battle<0 and state.dungeon<0:buttons.append({"id":"journal","rect":quest_rect})
 	if state.region==0 and state.dungeon<0 and state.battle<0:
 		button("village_list",Rect2(22,222,352,42),"Mieszkańcy osady",true)
@@ -1198,16 +1231,16 @@ func draw_hud():
 		draw_line(center+v*60,center+v*68,GOLD,2,true)
 	if state.dungeon<0:
 		for i in range(state.region*8,state.region*8+8):
-			if not state.gathered.has(i):draw_circle(map_point(Campaign.point(Campaign.RESOURCES[i].pos),center),2.6,GOLD)
+			if map_visible(Campaign.point(Campaign.RESOURCES[i].pos)) and not state.gathered.has(i):draw_circle(map_point(Campaign.point(Campaign.RESOURCES[i].pos),center),2.6,GOLD)
 		for i in range(state.region*4,state.region*4+4):
-			if not state.defeated.has(i):draw_circle(map_point(Campaign.point(Campaign.ENEMIES[i].pos),center),3.7,Color("#d87370"))
-			if not state.discovered.has(i) or tale_pending(i):shape(map_point(Campaign.point(Campaign.DISCOVERIES[i].pos),center),Vector2(3.5,3.5),Color("#c8b3ed"))
-		for i in range(state.region*8,state.region*8+8):
-			if not state.frontier_defeated.has(i) and frontier_group_visible(i):draw_circle(map_point(Campaign.point(Frontier.group(i).pos),center),2.6,Color("#e08876"))
-			if frontier_site_visible(i) and (not state.frontier_sites.has(i) or Frontier.is_camp(i)):draw_circle(map_point(Campaign.point(Frontier.site(i).pos),center),2.2,GOLD if Frontier.is_camp(i) else Color("#c8b3ed"))
-			if not state.frontier_caches.has(i):draw_circle(map_point(Campaign.point(Frontier.cache(i).pos),center),1.6,Color("#e0c782"))
-		draw_circle(map_point(Campaign.NPC_POS,center),3.0,Color("#e9d291"))
-		if state.region<Dungeon.MAPS.size():shape(map_point(Campaign.point(Dungeon.MAPS[state.region].entry),center),Vector2(5,5),Color("#9a7ce8"))
+			if map_visible(Campaign.point(Campaign.ENEMIES[i].pos)) and not state.defeated.has(i):draw_circle(map_point(Campaign.point(Campaign.ENEMIES[i].pos),center),3.7,Color("#d87370"))
+			if map_visible(Campaign.point(Campaign.DISCOVERIES[i].pos)) and (not state.discovered.has(i) or tale_pending(i)):shape(map_point(Campaign.point(Campaign.DISCOVERIES[i].pos),center),Vector2(3.5,3.5),Color("#c8b3ed"))
+		for i in Frontier.near_ids(state.region,state.position,28):
+			if map_visible(Campaign.point(Frontier.group(i).pos)) and not state.frontier_defeated.has(i) and frontier_group_visible(i):draw_circle(map_point(Campaign.point(Frontier.group(i).pos),center),2.6,Color("#e08876"))
+			if map_visible(Campaign.point(Frontier.site(i).pos)) and frontier_site_visible(i) and (not state.frontier_sites.has(i) or Frontier.is_camp(i)):draw_circle(map_point(Campaign.point(Frontier.site(i).pos),center),2.2,GOLD if Frontier.is_camp(i) else Color("#c8b3ed"))
+			if map_visible(Campaign.point(Frontier.cache(i).pos)) and not state.frontier_caches.has(i):draw_circle(map_point(Campaign.point(Frontier.cache(i).pos),center),1.6,Color("#e0c782"))
+		if map_visible(Campaign.NPC_POS):draw_circle(map_point(Campaign.NPC_POS,center),3.0,Color("#e9d291"))
+		if state.region<Dungeon.MAPS.size() and map_visible(Campaign.point(Dungeon.MAPS[state.region].entry)):shape(map_point(Campaign.point(Dungeon.MAPS[state.region].entry),center),Vector2(5,5),Color("#9a7ce8"))
 		var track:Dictionary=state.task_target(state.tracked_task)
 		if not track.done and track.region==state.region:
 			draw_arc(map_point(track.pos,center),7,0,TAU,24,Color("#fff6a2"),2,true)
@@ -1216,19 +1249,19 @@ func draw_hud():
 		var di:int=state.dungeon
 		for x in range(Dungeon.SIZE):
 			for y in range(Dungeon.SIZE):
-				if Dungeon.passable(di,Vector2i(x,y)):
-					var q=center+Vector2((x-8)*6,(y-8)*6)
-					draw_rect(Rect2(q-Vector2(2,2),Vector2(5,5)),Color("#80707a"))
-		for i in range(di*4,di*4+4):
-			if not state.dungeon_defeated.has(i):draw_circle(center+(Campaign.point(Dungeon.ENEMIES[i].pos)-Vector2(8,8))*6,3,Color("#d87370"))
-		for i in range(di*2,di*2+2):
-			if not state.dungeon_chests.has(i):draw_circle(center+(Campaign.point(Dungeon.CHESTS[i].pos)-Vector2(8,8))*6,3,GOLD)
-		draw_circle(center+(state.position-Vector2(8,8))*6,4.5,Color("#b4ecd1"))
+				if Dungeon.passable(di,Vector2i(x,y)) and state.dungeon_explored(di,Vector2(x,y)):
+					var q=center+Vector2((x-17)*3.25,(y-17)*3.25)
+					draw_rect(Rect2(q-Vector2(2,2),Vector2(3,3)),Color("#80707a"))
+		for i in Dungeon.enemy_ids(di):
+			if not state.dungeon_defeated.has(i) and state.dungeon_explored(di,Campaign.point(Dungeon.ENEMIES[i].pos)):draw_circle(center+(Campaign.point(Dungeon.ENEMIES[i].pos)-Vector2(17,17))*3.25,3,Color("#d87370"))
+		for i in Dungeon.chest_ids(di):
+			if not state.dungeon_chests.has(i) and state.dungeon_explored(di,Campaign.point(Dungeon.CHESTS[i].pos)):draw_circle(center+(Campaign.point(Dungeon.CHESTS[i].pos)-Vector2(17,17))*3.25,3,GOLD)
+		draw_circle(center+(state.position-Vector2(17,17))*3.25,4.5,Color("#b4ecd1"))
 	heading_center("N",Rect2(center+Vector2(-9,-87),Vector2(18,19)),13)
 	box(Rect2(1099,272,160,43),Color("#3b2b32"),GOLD,20)
 	icon(7,Vector2(1121,293),0.83)
 	heading("LOCH" if state.dungeon>=0 else "MAPA",Vector2(1140,299),17,PAPER)
-	if state.battle<0 and state.dungeon<0:buttons.append({"id":"map","rect":Rect2(1099,272,160,43)})
+	if state.battle<0:buttons.append({"id":"dungeon_atlas" if state.dungeon>=0 else "map","rect":Rect2(1099,272,160,43)})
 	# Sculpted bottom ribbon with circular portraits. No full-width rectangular cards.
 	poly([Vector2(14,654),Vector2(682,654),Vector2(744,689),Vector2(744,786),Vector2(14,786)],Color(.07,.06,.10,.80))
 	draw_line(Vector2(21,655),Vector2(680,655),Color("#9d845a"),2,true)
@@ -1404,7 +1437,7 @@ func draw_modal():
 			art(LANDMARK_ART,0,Vector2(347,489),2.65)
 			heading_center("Wejście do lochu",Rect2(230,511,234,35),17)
 			txt(d.desc,Vector2(518,246),18)
-			txt("4 przeciwników • 2 skrzynie • pułapki",Vector2(518,290),19,GOLD)
+			txt("%d przeciwników • %d skrzyń • %d pułapek"%[Dungeon.enemy_ids(selected_gate).size(),Dungeon.chest_ids(selected_gate).size(),Dungeon.trap_ids(selected_gate).size()],Vector2(518,290),19,GOLD)
 			txt("Pokonaj wszystkich strażników, by wyzwać bossa.",Vector2(518,332),17)
 			txt("Łupy: broń, pancerz i rzadkie amulety.",Vector2(518,368),17)
 			var unlocked:bool=state.dungeon_unlocked(selected_gate)
@@ -1587,41 +1620,88 @@ func draw_modal():
 		"atlas":
 			heading("Mapa • "+Campaign.REGIONS[state.region].name,Vector2(214,157),27,GOLD)
 			button("map",Rect2(842,110,132,44),"Świat")
-			txt("60 × 60 pól • dotknij punktu albo terenu, aby wędrować.",Vector2(214,191),17)
-			var cell:float=ATLAS_RECT.size.x/N
-			draw_rect(ATLAS_RECT,Color("#23302d"))
-			for x in N:
-				for y in N:
-					var k:int=terrain_kind(x,y,state.region)
-					var tint:Color=[Color("#34483c"),Color("#7f7758"),Color("#55575b"),Color("#202333")][k]
-					draw_rect(Rect2(ATLAS_RECT.position+Vector2(x,y)*cell,Vector2.ONE*cell),tint)
-			for i in range(state.region*8,state.region*8+8):
-				var g:Dictionary=Frontier.group(i)
-				if not state.frontier_defeated.has(i) and frontier_group_visible(i):
-					var q:Vector2=ATLAS_RECT.position+Campaign.point(g.pos)*cell+Vector2.ONE*cell*.5
-					draw_circle(q,6 if g.tier>0 else 4,Color("#e18a79"))
-				var d:Dictionary=Frontier.site(i)
-				var q:Vector2=ATLAS_RECT.position+Campaign.point(d.pos)*cell+Vector2.ONE*cell*.5
-				if frontier_site_visible(i):draw_circle(q,5,GOLD if d.camp and state.frontier_sites.has(i) else Color("#b5a4ec") if not state.frontier_sites.has(i) else Color("#777d76"))
-				if not state.frontier_caches.has(i):draw_circle(ATLAS_RECT.position+Campaign.point(Frontier.cache(i).pos)*cell,3,Color("#e4c867"))
-			for i in range(state.region*4,state.region*4+4):
-				if not state.defeated.has(i):draw_circle(ATLAS_RECT.position+Campaign.point(Campaign.ENEMIES[i].pos)*cell,4,Color("#df7469"))
-				if not state.discovered.has(i):draw_circle(ATLAS_RECT.position+Campaign.point(Campaign.DISCOVERIES[i].pos)*cell,4,Color("#b5a4ec"))
-			var q:Vector2=ATLAS_RECT.position+state.position*cell
-			draw_circle(q,6,Color("#abf0cd"))
-			draw_arc(q,10,0,TAU,24,Color("#abf0cd"),2,true)
-			heading("Pogranicze",Vector2(714,242),23,GOLD)
-			txt("Oddziały: %d / 8"%state.frontier_defeated.filter(func(n):return Frontier.realm(n)==state.region).size(),Vector2(714,274),17)
-			txt("Odkrycia: %d / 8"%state.frontier_sites.filter(func(n):return Frontier.realm(n)==state.region).size(),Vector2(714,301),17)
-			txt("Zapasy: %d / 8"%state.frontier_caches.filter(func(n):return Frontier.realm(n)==state.region).size(),Vector2(714,328),17)
-			txt("Czerwony = wróg, fiolet = miejsce",Vector2(714,361),15)
-			txt("Złoty = obóz / zasoby",Vector2(714,384),15)
-			heading("Szybka podróż",Vector2(714,426),20,GOLD)
-			for j in 3:
-				var i:int=state.region*8+[0,3,6][j]
+			txt("200 × 200 pól • "+("wybierz sektor" if atlas_sector<0 else Frontier.sector_name(atlas_sector)+" • dotknij odkrytego terenu"),Vector2(214,191),17)
+			draw_rect(ATLAS_RECT,Color("#171720"))
+			var cell:float=ATLAS_RECT.size.x/atlas_size()
+			if atlas_sector<0:
+				for x in Frontier.CHUNKS:
+					for y in Frontier.CHUNKS:
+						var p:Vector2=Vector2(x,y)*Frontier.CHUNK
+						if state.is_explored(state.region,p):draw_rect(Rect2(atlas_p(p),Vector2.ONE*cell*Frontier.CHUNK),Color("#465647"))
+				for k in 16:
+					var r:Rect2=Rect2(atlas_p(Frontier.sector_origin(k)),Vector2.ONE*cell*50)
+					draw_rect(r,Color("#a28a62"),false,1.0)
+					centered(str(k+1),r,17,GOLD)
+			else:
+				var origin:Vector2i=Vector2i(atlas_origin())
+				for x in range(origin.x,origin.x+50):
+					for y in range(origin.y,origin.y+50):
+						var p:Vector2=Vector2(x,y)
+						if not state.is_explored(state.region,p):continue
+						var k:int=terrain_kind(x,y,state.region)
+						var tint:Color=[Color("#34483c"),Color("#7f7758"),Color("#55575b"),Color("#202333")][k]
+						draw_rect(Rect2(atlas_p(p),Vector2.ONE*cell),tint)
+				# Starter content extends to x/y=59: include it where it falls into neighbouring sectors.
+				for i in Frontier.near_ids(state.region,atlas_origin()+Vector2(25,25),29):
+					var g:Dictionary=Frontier.group(i)
+					var gp:Vector2=Campaign.point(g.pos)
+					if atlas_contains(gp) and state.is_explored(state.region,gp) and not state.frontier_defeated.has(i) and frontier_group_visible(i):draw_circle(atlas_p(gp),5 if g.tier>0 else 4,Color("#e18a79"))
+					var d:Dictionary=Frontier.site(i)
+					var p:Vector2=Campaign.point(d.pos)
+					if atlas_contains(p) and state.is_explored(state.region,p) and frontier_site_visible(i):draw_circle(atlas_p(p),5,GOLD if d.camp and state.frontier_sites.has(i) else Color("#b5a4ec") if not state.frontier_sites.has(i) else Color("#777d76"))
+					var cp:Vector2=Campaign.point(Frontier.cache(i).pos)
+					if atlas_contains(cp) and state.is_explored(state.region,cp) and not state.frontier_caches.has(i):draw_circle(atlas_p(cp),3,Color("#e4c867"))
+				for i in range(state.region*4,state.region*4+4):
+					var ep:Vector2=Campaign.point(Campaign.ENEMIES[i].pos)
+					var dp:Vector2=Campaign.point(Campaign.DISCOVERIES[i].pos)
+					if atlas_contains(ep) and state.is_explored(state.region,ep) and not state.defeated.has(i):draw_circle(atlas_p(ep),4,Color("#df7469"))
+					if atlas_contains(dp) and state.is_explored(state.region,dp) and not state.discovered.has(i):draw_circle(atlas_p(dp),4,Color("#b5a4ec"))
+			if atlas_contains(state.position):
+				var q:Vector2=atlas_p(state.position)
+				draw_circle(q,6,Color("#abf0cd"))
+				draw_arc(q,10,0,TAU,24,Color("#abf0cd"),2,true)
+			button("atlas_overview",Rect2(709,213,352,49),"Cała kraina" if atlas_sector>=0 else "Bieżący sektor",true,true)
+			txt("Oddziały: %d / %d"%[state.frontier_defeated.filter(func(n):return Frontier.realm(n)==state.region).size(),Frontier.ids(state.region).size()],Vector2(714,295),17)
+			txt("Odkrycia: %d / %d"%[state.frontier_sites.filter(func(n):return Frontier.realm(n)==state.region).size(),Frontier.ids(state.region).size()],Vector2(714,322),17)
+			txt("Mgła zasłania nieodkryte miejsca.",Vector2(714,352),15)
+			heading("Szybka podróż",Vector2(714,397),20,GOLD)
+			var camp_ids:Array=[]
+			if atlas_sector>=0:
+				for i in Frontier.ids(state.region):
+					if Frontier.is_camp(i) and atlas_contains(Campaign.point(Frontier.site(i).pos)):camp_ids.append(i)
+			for j in mini(3,camp_ids.size()):
+				var i:int=camp_ids[j]
 				var d:Dictionary=Frontier.site(i)
 				var unlocked:bool=state.frontier_sites.has(i)
-				button("camptravel:"+str(i),Rect2(708,442+j*75,352,64),d.name if unlocked else d.name+" • zamk.",unlocked,true)
+				var label:String=Frontier.SITES[state.region][Frontier.local(i)]
+				button("camptravel:"+str(i),Rect2(708,442+j*75,352,64),label if unlocked else label+" • zamk.",unlocked,true)
+			if camp_ids.is_empty():wrapped("Wybierz sektor z odkrytym obozem.",Vector2(714,448),328,17)
+		"dungeon_atlas":
+			var di:int=state.dungeon
+			if di<0:return
+			heading(Dungeon.MAPS[di].name,Vector2(214,157),25,GOLD)
+			txt("35 × 35 pól • odkrywaj pomieszczenia i korytarze",Vector2(214,191),17)
+			var cell:float=ATLAS_RECT.size.x/Dungeon.SIZE
+			draw_rect(ATLAS_RECT,Color("#171720"))
+			for x in Dungeon.SIZE:
+				for y in Dungeon.SIZE:
+					if state.dungeon_explored(di,Vector2(x,y)):
+						draw_rect(Rect2(ATLAS_RECT.position+Vector2(x,y)*cell,Vector2.ONE*cell),Color("#80707a") if Dungeon.passable(di,Vector2i(x,y)) else Color("#382e3b"))
+			for i in Dungeon.enemy_ids(di):
+				var pos:Vector2=Campaign.point(Dungeon.ENEMIES[i].pos)
+				if not state.dungeon_defeated.has(i) and state.dungeon_explored(di,pos):
+					draw_circle(ATLAS_RECT.position+pos*cell+Vector2.ONE*cell*.5,5 if Dungeon.is_boss(i) else 4,Color("#e17f79"))
+			for i in Dungeon.chest_ids(di):
+				var pos:Vector2=Campaign.point(Dungeon.CHESTS[i].pos)
+				if not state.dungeon_chests.has(i) and state.dungeon_explored(di,pos):draw_circle(ATLAS_RECT.position+pos*cell+Vector2.ONE*cell*.5,4,GOLD)
+			draw_circle(ATLAS_RECT.position+state.position*cell+Vector2.ONE*cell*.5,6,Color("#abf0cd"))
+			heading("Postęp lochu",Vector2(714,242),23,GOLD)
+			txt("Pokonani %d / %d"%[state.dungeon_defeated.filter(func(n):return Dungeon.enemy_dungeon(n)==di).size(),Dungeon.enemy_ids(di).size()],Vector2(714,280),19)
+			txt("Skrzynie %d / %d"%[state.dungeon_chests.filter(func(n):return Dungeon.chest_dungeon(n)==di).size(),Dungeon.chest_ids(di).size()],Vector2(714,312),19)
+			var enemy:int=state.next_dungeon_enemy()
+			wrapped("Następny: "+Dungeon.ENEMIES[enemy].name if enemy>=0 else "Loch oczyszczony!",Vector2(714,365),340,18,GOLD)
+			button("dungeon_next",Rect2(708,428,352,64),"Prowadź do następnego",enemy>=0,true)
+			button("home",Rect2(708,505,352,64),"Wyjdź do świata",true)
 		"frontier_site":
 			var d:Dictionary=Frontier.site(selected_frontier)
 			heading(d.name,Vector2(214,157),26,GOLD)
@@ -1809,7 +1889,7 @@ func draw_modal():
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Wybieraj bohaterów w walce, rozwijaj ich atrybuty i talenty.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.3.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Wybieraj bohaterów w walce, rozwijaj ich atrybuty i talenty.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.4.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -1841,9 +1921,24 @@ func _input(event):
 		if b.rect.has_point(p):
 			action(b.id)
 			return
+	if modal=="dungeon_atlas" and ATLAS_RECT.has_point(p):
+		var pos:Vector2=(p-ATLAS_RECT.position)/ATLAS_RECT.size*Dungeon.SIZE
+		var cell:Vector2=pos.floor()
+		if Dungeon.passable(state.dungeon,Vector2i(cell)):
+			modal=""
+			set_dungeon_target(cell)
+		return
 	if modal=="atlas" and ATLAS_RECT.has_point(p):
-		var pos:Vector2=(p-ATLAS_RECT.position)/ATLAS_RECT.size*float(N)
-		for i in range(state.region*8,state.region*8+8):
+		var pos:Vector2=atlas_origin()+(p-ATLAS_RECT.position)/ATLAS_RECT.size*float(atlas_size())
+		if atlas_sector<0:
+			atlas_sector=clampi(floori(pos.y/50),0,3)*4+clampi(floori(pos.x/50),0,3)
+			return
+		if not state.is_explored(state.region,pos):
+			approaching_npc=false;approaching_discovery=-1;approaching_gate=-1;approaching_villager=-1;approaching_frontier=-1
+			target=Frontier.nearest_walkable(pos,state.region)
+			modal=""
+			return
+		for i in Frontier.near_ids(state.region,pos,3):
 			if frontier_site_visible(i) and pos.distance_to(Campaign.point(Frontier.site(i).pos))<1.5:
 				navigate_frontier(i)
 				return
@@ -1943,7 +2038,18 @@ func action(id:String):
 		"recipenext":recipe_page=mini(floori((Economy.ORDERS.size()-1)/3.0),recipe_page+1)
 		"map": modal="map"
 		"atlas":
-			if state.dungeon<0:modal="atlas"
+			if state.dungeon<0:
+				atlas_sector=clampi(floori(state.position.y/50),0,3)*4+clampi(floori(state.position.x/50),0,3)
+				modal="atlas"
+		"dungeon_atlas":
+			if state.dungeon>=0:modal="dungeon_atlas"
+		"dungeon_next":
+			var next:int=state.next_dungeon_enemy()
+			if next>=0:
+				modal=""
+				set_dungeon_target(Campaign.point(Dungeon.ENEMIES[next].pos))
+		"atlas_overview":
+			atlas_sector=-1 if atlas_sector>=0 else clampi(floori(state.position.y/50),0,3)*4+clampi(floori(state.position.x/50),0,3)
 		"journal": modal="journal"
 		"tasks":modal="tasks"
 		"tales": modal="tales"
@@ -1973,6 +2079,7 @@ func action(id:String):
 			if q==2:tell("Zadanie ukończone: nagroda przyznana.")
 			save_game()
 		"home":
+			modal=""
 			approaching_villager=-1
 			if state.dungeon>=0:
 				state.leave_dungeon()
@@ -2051,8 +2158,8 @@ func action(id:String):
 					return
 				"denemy":
 					if state.dungeon>=0 and Dungeon.enemy_dungeon(i)==state.dungeon:
-						if i%4==3 and not [i-1,i-2,i-3].all(func(n):return state.dungeon_defeated.has(n)):
-							tell("Pokonaj trzech strażników przed bossem.")
+						if not Dungeon.prerequisites(i).all(func(n):return state.dungeon_defeated.has(n)):
+							tell("Pokonaj wymaganych strażników przed bossem.")
 						else:set_dungeon_target(Campaign.point(Dungeon.ENEMIES[i].pos))
 					return
 				"gate":

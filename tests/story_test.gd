@@ -76,7 +76,7 @@ func play_branch(branch:int):
 	check(c.ending()==("Wolne Królestwo" if branch==0 else "Odnowione Przymierze"),"different ending")
 	var saved=C.new()
 	check(saved.restore(JSON.parse_string(JSON.stringify(c.snapshot()))) and saved.snapshot()==c.snapshot(),"entire new campaign save")
-	check(not saved.dungeon_unlocked(3),"new region no nonexistent dungeon")
+	check(saved.dungeon_unlocked(3),"fourth dungeon unlocks after coronation discovery")
 	var bad=c.snapshot()
 	bad.act_choices[3]=-1
 	check(not saved.restore(bad),"reject claimed without choice")

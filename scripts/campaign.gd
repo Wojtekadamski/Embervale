@@ -1,6 +1,6 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 10
+const VERSION = 11
 const Frontier=preload("res://scripts/frontier_data.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
@@ -418,7 +418,7 @@ var foe_effects:Array=[]
 const FOE_STATUS=["burn","bleed","poison","vulnerable","slow"]
 
 func frontier_active()->bool:
-	return battle>=Frontier.BATTLE_OFFSET
+	return battle>=Frontier.BATTLE_OFFSET and battle<Frontier.BATTLE_OFFSET+Frontier.TOTAL
 
 func group_data()->Dictionary:
 	return Frontier.group(battle-Frontier.BATTLE_OFFSET)
@@ -961,8 +961,8 @@ func leave_dungeon()->bool:
 	return true
 
 func enemy_data(id:int)->Dictionary:
-	if id>=Frontier.BATTLE_OFFSET:return group_foe(foe_target)
-	var e:Dictionary=(Dungeon.ENEMIES[id-ENEMIES.size()] if id>=ENEMIES.size() else ENEMIES[id]).duplicate()
+	if id>=Frontier.BATTLE_OFFSET and id<Frontier.BATTLE_OFFSET+Frontier.TOTAL:return group_foe(foe_target)
+	var e:Dictionary=(Dungeon.ENEMIES[Dungeon.from_battle(id)] if Dungeon.is_battle(id) else ENEMIES[id]).duplicate()
 	if id==15 and act_claimed[2]>0:
 		if act_choices[2]==0:e.armor-=12
 		else:e.atk-=12
@@ -973,17 +973,19 @@ func enemy_data(id:int)->Dictionary:
 	e.xp=roundi(e.xp*diff.reward)
 	return e
 
-func dungeon_cleared(i:int)->bool:
+func dungeon_outer_cleared(i:int)->bool:
 	return dungeon_defeated.has(i*4+3)
+
+func dungeon_cleared(i:int)->bool:
+	return i>=0 and i<Dungeon.MAPS.size() and Dungeon.enemy_ids(i).all(func(j):return dungeon_defeated.has(j))
 
 func begin_dungeon(i:int)->bool:
 	if dungeon<0 or battle>=0 or i<0 or i>=Dungeon.ENEMIES.size() or Dungeon.enemy_dungeon(i)!=dungeon or dungeon_defeated.has(i):return false
-	if i%4==3:
-		for j in range(i-3,i):
-			if not dungeon_defeated.has(j):return false
+	for j in Dungeon.prerequisites(i):
+		if not dungeon_defeated.has(j):return false
 	var e:Dictionary=Dungeon.ENEMIES[i]
 	if position.distance_to(point(e.pos))>float(e.radius)+0.4:return false
-	battle=ENEMIES.size()+i
+	battle=Dungeon.battle_id(i)
 	enemy_hp=int(enemy_data(battle).hp)
 	turn=0
 	last_loot=-1
@@ -1011,12 +1013,12 @@ func trigger_trap(i:int)->bool:
 
 func win(e:Dictionary)->String:
 	var id:int=battle
-	var in_dungeon:bool=id>=ENEMIES.size() and id<Frontier.BATTLE_OFFSET
-	if id>=Frontier.BATTLE_OFFSET:
+	var in_dungeon:bool=Dungeon.is_battle(id)
+	if frontier_active():
 		frontier_defeated.append(id-Frontier.BATTLE_OFFSET)
 		grant_item(int(e.loot))
 	elif in_dungeon:
-		var di:int=id-ENEMIES.size()
+		var di:int=Dungeon.from_battle(id)
 		dungeon_defeated.append(di)
 		grant_item(int(e.loot))
 	else:
@@ -1026,7 +1028,7 @@ func win(e:Dictionary)->String:
 	battle=-1
 	var before:int=level
 	gain_xp(int(e.xp))
-	if not in_dungeon or level>before or dungeon_cleared(dungeon):
+	if not in_dungeon or level>before or dungeon_cleared(dungeon) or Dungeon.is_boss(Dungeon.from_battle(id)):
 		heal()
 	else:
 		for i in party:hp[i]=mini(max_hp(i),maxi(1,int(hp[i]))+roundi(max_hp(i)*.27))
@@ -1282,7 +1284,7 @@ func task_target(i:int)->Dictionary:
 				if tale_choices[j]<0:return task_place("poi",Chronicle.TALES[j].site,region,"Opowieść: "+Chronicle.TALES[j].title)
 			return {"done":true,"goal":"Obie opowieści ukończone"}
 		4:
-			for j in range(region*8,region*8+8):
+			for j in Frontier.ids(region):
 				for kind in ["frontier_site","frontier_enemy","frontier_cache"]:
 					var visited:bool=frontier_sites.has(j) if kind=="frontier_site" else frontier_defeated.has(j) if kind=="frontier_enemy" else frontier_caches.has(j)
 					if visited:continue
@@ -1291,8 +1293,54 @@ func task_target(i:int)->Dictionary:
 			return {"done":true,"goal":"Pogranicze oczyszczone"}
 	return {"done":true,"goal":"Brak celu"}
 
+var explored_chunks:Array=[]
+var explored_lookup:Dictionary={}
+var dungeon_seen:Array=[]
+var dungeon_seen_lookup:Dictionary={}
+
+func dungeon_chunk_id(d:int,p:Vector2)->int:
+	return d*49+clampi(floori(p.y/5),0,6)*7+clampi(floori(p.x/5),0,6)
+
+func dungeon_explored(d:int,p:Vector2)->bool:
+	return p.x>=0 and p.y>=0 and p.x<Dungeon.SIZE and p.y<Dungeon.SIZE and dungeon_seen_lookup.has(dungeon_chunk_id(d,p))
+
+func reveal_dungeon():
+	if dungeon<0 or battle>=0:return
+	for y in range(clampi(floori((position.y-6)/5),0,6),clampi(floori((position.y+6)/5),0,6)+1):
+		for x in range(clampi(floori((position.x-6)/5),0,6),clampi(floori((position.x+6)/5),0,6)+1):
+			var id:int=dungeon*49+y*7+x
+			if not dungeon_seen_lookup.has(id):
+				dungeon_seen_lookup[id]=true
+				dungeon_seen.append(id)
+
+func next_dungeon_enemy()->int:
+	if dungeon<0:return -1
+	for i in Dungeon.enemy_ids(dungeon):
+		if not dungeon_defeated.has(i) and Dungeon.prerequisites(i).all(func(j):return dungeon_defeated.has(j)):return i
+	return -1
+
+func reveal_world():
+	if battle>=0:return
+	if dungeon>=0:
+		reveal_dungeon()
+		return
+	var x0:int=clampi(floori((position.x-13)/Frontier.CHUNK),0,Frontier.CHUNKS-1)
+	var x1:int=clampi(floori((position.x+13)/Frontier.CHUNK),0,Frontier.CHUNKS-1)
+	var y0:int=clampi(floori((position.y-13)/Frontier.CHUNK),0,Frontier.CHUNKS-1)
+	var y1:int=clampi(floori((position.y+13)/Frontier.CHUNK),0,Frontier.CHUNKS-1)
+	for y in range(y0,y1+1):
+		for x in range(x0,x1+1):
+			var id:int=region*Frontier.CHUNKS*Frontier.CHUNKS+y*Frontier.CHUNKS+x
+			if not explored_lookup.has(id):
+				explored_lookup[id]=true
+				explored_chunks.append(id)
+
+func is_explored(r:int,p:Vector2)->bool:
+	if p.x<0 or p.y<0 or p.x>=Frontier.SIZE or p.y>=Frontier.SIZE:return false
+	return explored_lookup.has(Frontier.chunk_id(r,p))
+
 func snapshot()->Dictionary:
-	return {"version":VERSION,"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -1372,7 +1420,13 @@ func restore(original:Dictionary)->bool:
 		data.frontier_sites=[]
 		data.frontier_caches=[]
 		data.version=10
+	var old_map:bool=data.get("version")==10
+	if old_map:
+		data.explored_chunks=[]
+		data.dungeon_seen=[]
+		data.version=11
 	if data.get("version")!=VERSION:return false
+	if not valid_ids(data.get("explored_chunks"),4*Frontier.CHUNKS*Frontier.CHUNKS,4*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),196,196):return false
 	for key in ["frontier_defeated","frontier_sites","frontier_caches"]:
 		if not valid_ids(data.get(key),Frontier.TOTAL,Frontier.TOTAL):return false
 	if not valid_fixed(data.get("attributes"),HEROES.size()*6,0,ATTRIBUTE_CAP) or not valid_int(data.get("tracked_task",0),0,4):return false
@@ -1394,7 +1448,7 @@ func restore(original:Dictionary)->bool:
 		if not valid_int(data.get(key),0,1000000):return false
 	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,6) or not valid_int(data.get("region"),0,3):return false
 	if not data.get("pos") is Array or data.pos.size()!=2:return false
-	if not valid_int(data.get("dungeon"),-1,2) or not valid_fixed(data.get("item_counts"),Loot.ITEMS.size(),0,999) or not valid_fixed(data.get("equipment"),HEROES.size()*3,-1,Loot.ITEMS.size()-1):return false
+	if not valid_int(data.get("dungeon"),-1,Dungeon.MAPS.size()-1) or not valid_fixed(data.get("item_counts"),Loot.ITEMS.size(),0,999) or not valid_fixed(data.get("equipment"),HEROES.size()*3,-1,Loot.ITEMS.size()-1):return false
 	if not data.get("world_return") is Array or data.world_return.size()!=2:return false
 	for n in data.world_return:
 		if not typeof(n) in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(n)) or n<0 or n>Frontier.SIZE-1:return false
@@ -1420,6 +1474,12 @@ func restore(original:Dictionary)->bool:
 	if data.act_claimed[2]>0 and not normalized_defeated.has(11):return false
 	if data.act_claimed[3]>0 and not normalized_defeated.has(15):return false
 	if data.region>unlocked or data.discovered.any(func(i):return discovery_region(int(i))>unlocked):return false
+	if old_map:
+		# The previous whole 60x60 atlas was visible; keep that visibility in unlocked realms.
+		for r in range(unlocked+1):
+			for y in 6:
+				for x in 6:data.explored_chunks.append(r*Frontier.CHUNKS*Frontier.CHUNKS+y*Frontier.CHUNKS+x)
+	if data.explored_chunks.any(func(i):return Frontier.chunk_realm(int(i))>unlocked) or data.get("dungeon_seen",[]).any(func(i):return floori(int(i)/49.0)>unlocked):return false
 	for key in ["frontier_defeated","frontier_sites","frontier_caches"]:
 		if data[key].any(func(i):return Frontier.realm(int(i))>unlocked):return false
 	if data.dungeon<0 and not Frontier.passable(Vector2i(point(data.pos).round()),int(data.region)):
@@ -1484,6 +1544,12 @@ func restore(original:Dictionary)->bool:
 	frontier_defeated=data.frontier_defeated.map(func(n):return int(n))
 	frontier_sites=data.frontier_sites.map(func(n):return int(n))
 	frontier_caches=data.frontier_caches.map(func(n):return int(n))
+	explored_chunks=data.explored_chunks.map(func(n):return int(n))
+	explored_lookup={}
+	for i in explored_chunks:explored_lookup[i]=true
+	dungeon_seen=data.get("dungeon_seen",[]).map(func(n):return int(n))
+	dungeon_seen_lookup={}
+	for i in dungeon_seen:dungeon_seen_lookup[i]=true
 	position=point(data.pos)
 	battle=-1
 	auto_skills=data.get("auto_skills",true)

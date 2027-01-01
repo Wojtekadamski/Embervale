@@ -2,6 +2,15 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.4.0-alpha — Rozległe królestwa i głębokie lochy
+
+- Wszystkie cztery krainy mają teraz **200 × 200 pól**, czyli 40 000 pól każda (11,1× względem 1.3). Dotychczasowy zoom i pole widzenia bez zmian. Teren i dekoracje generowane w fragmentach 10 × 10 wokół kamery, pamięć podręczna maksymalnie 25 aktywnych fragmentów; nawigacja A* wykorzystuje logiczną siatkę aktualnej krainy. Odkrywanie zapisuje odwiedzone fragmenty, atlas zasłania nieodkryte obszary mgłą wojny.
+- Szesnaście sektorów w każdej krainie, nowe drogi, przeszkody i przejścia. Po 98 oddziałów, odkryć i składów zasobów na krainę (łącznie 392 każdego rodzaju); 18 punktów szybkiej podróży na krainę (72 łącznie). Każdy z 15 nowych sektorów ma własny obóz. Nowe punkty zachowują poprzednie identyfikatory i układ 1.3. Warianty spotkań: straże, kapłani, łucznicy, zasadzki, elity i minibossowie; skarby i ryzykowne wydarzenia.
+- Mapa → Mapa krainy → Cała kraina pozwala wybrać jeden z 16 sektorów, obejrzeć odkryty fragment lub wyruszyć na nieodkryty obszar. Minimapę przesuwamy względem drużyny, aby była czytelna przy nowym rozmiarze. Widoczne obozy wybiera się w danym sektorze.
+- Lochy rozbudowane z 17×17 do **35×35**, zachowane dotychczasowe komnaty i identyfikatory. Cztery lochy, po 10 przeciwników (40 łącznie), w tym boss zewnętrzny i głęboki, po 5 skrzyń (20 łącznie), po 7 pułapek (28 łącznie). Nowe boczne komnaty i większe skrzydła, czwarta Krypta Zatopionej Korony odblokowana odkryciem Obelisku koronacji. Głęboki boss wymaga wygrania wszystkich wcześniejszych starć; w podziemiu użyj przycisku LOCH na kompasie, aby zobaczyć odkrytą mapę i poprowadzić drużynę do następnego przeciwnika.
+- Zapis v11 migruje v1–10, nie resetuje starych odkryć, statystyk, ekwipunku ani pokonanych przeciwników. Stary atlas 60×60 pozostaje odsłonięty w odblokowanych krainach, nieznane dalsze sektory są ukryte. Nowe postępy eksploracji i mgła w lochu zapisują się między sesjami.
+- Testy obejmują wszystkie nowe punkty, ścieżki do sektorów, zachowanie identyfikatorów, odkrywanie i zapis mgły, cztery lochy, tajne komnaty, blokady bossów, rzeczywisty dotyk atlasu i przejście do dalekiego sektora. Brak nowych krain w tym etapie.
+
 ## 1.3.0-alpha — Pogranicze
 
 - Każda z czterech krain ma teraz mapę 60 × 60 zamiast 25 × 25 (5,76× więcej pól). Dawne miejsca, identyfikatory i postępy pozostały na swoich współrzędnych. Osobne przebiegi rzek i wąwozów, przejezdne mosty, drogi i odnogi; nawigacja A* prowadzi drużynę wokół fizycznych przeszkód.
@@ -137,6 +146,7 @@ godot --headless --script tests/story_test.gd
 godot --headless --script tests/chronicle_test.gd
 godot --headless --script tests/tactics_test.gd
 godot --headless --script tests/frontier_test.gd
+godot --headless --script tests/expansion_test.gd
 godot --headless --script tests/update_backup_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
@@ -155,7 +165,9 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 8. [x] Workflow stałego podpisu APK i mechanizm pobierania oraz sprawdzania aktualizacji (1.0.0-alpha).
 9. [x] Arena turowa, zdolności broni, trudności, atrybuty i lista zadań (1.2.0).
 10. [x] Większe mapy 60×60, zróżnicowane grupy wrogów, elity, minibossowie i eksploracja (1.3.0).
-11. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
+11. [x] 200×200, fragmenty mapy i mgła wojny, cztery większe lochy (1.4.0).
+12. [ ] Kolejne krainy.
+13. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia
 Godot 4.8 • GDScript • GL Compatibility • konfiguracja landscape • zapis JSON z walidacją i atomowym zastąpieniem. Kod nie wymaga dodatkowego pluginu ani klucza API.

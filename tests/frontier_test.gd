@@ -21,7 +21,7 @@ func prepare(r:int=0):
 func _initialize():
 	for r in 4:
 		var nav=F.grid(r)
-		check(nav.region.size==Vector2i(60,60),"large map")
+		check(nav.region.size==Vector2i(200,200),"large map")
 		var seen:Array=[]
 		for i in range(r*8,r*8+8):
 			var g=F.group(i);var d=F.site(i);var cache=F.cache(i)

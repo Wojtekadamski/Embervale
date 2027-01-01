@@ -120,7 +120,7 @@ func _initialize():
 		for i in range(region*4,region*4+4):
 			invest(s)
 			check(dungeon_fight(s,i),"dungeon victory "+str(i))
-		check(s.dungeon_cleared(region),"unique boss")
+		check(s.dungeon_outer_cleared(region) and not s.dungeon_cleared(region),"outer boss finished; deep wing remains")
 		check(s.leave_dungeon() and s.dungeon<0,"return from dungeon")
 	for i in range(L.ITEMS.size()):
 		check(s.item_counts[i]>0,"obtainable loot "+str(i))
