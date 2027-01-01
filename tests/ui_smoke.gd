@@ -71,6 +71,91 @@ func run():
 		fail("research purchase")
 		return
 	await tap(1032,130)
+	game.state.gold=1000
+	game.state.wood=500
+	game.state.stone=500
+	await tap(997,708)
+	await tap(850,664)
+	if game.modal!="facilities":
+		fail("settlement expansion menu")
+		return
+	await tap(880,300)
+	await tap(880,425)
+	await tap(880,550)
+	if game.state.facilities!=[1,1,1]:
+		fail("build three facilities")
+		return
+	await snap("settlement")
+	await tap(510,300)
+	if game.modal!="market":
+		fail("market menu")
+		return
+	await tap(550,242)
+	if game.state.item_counts[0]!=1:
+		fail("purchase through market")
+		return
+	await snap("market")
+	await tap(884,131)
+	await tap(510,425)
+	if game.modal!="workshop":
+		fail("workshop menu")
+		return
+	await tap(472,360)
+	if game.state.orders.size()!=1 or game.state.item_counts[0]!=0:
+		fail("queue craft through UI")
+		return
+	await snap("workshop")
+	game.state.produce(20)
+	if game.state.item_counts[1]!=1 or not game.state.orders.is_empty():
+		fail("craft delivered")
+		return
+	await tap(1032,130)
+	# Resident list is an accessible alternative to touching the NPC sprite.
+	await tap(190,243)
+	if game.modal!="village_list":
+		fail("settlement residents")
+		return
+	await tap(480,601)
+	var village=preload("res://scripts/economy_data.gd").VILLAGERS
+	game.state.position=game.state.point(village[2].pos)
+	game.camera=game.state.position
+	await process_frame
+	await process_frame
+	if game.modal!="villager" or game.selected_villager!=2:
+		fail("visit quest giver")
+		return
+	await tap(905,350)
+	if game.state.contracts[0]!=1:
+		fail("accept contract")
+		return
+	await snap("contracts")
+	await tap(905,350)
+	if game.state.contracts[0]!=2:
+		fail("deliver contract")
+		return
+	await tap(1032,130)
+	game.state.position=game.state.point(village[0].pos)
+	game.target=game.state.position
+	game.camera=game.state.position
+	await process_frame
+	await process_frame
+	# Direct sprite interaction for merchant.
+	var merchant=game.iso(game.state.point(village[0].pos))+Vector2(0,-50)
+	await tap(merchant.x,merchant.y)
+	if game.modal!="villager" or game.selected_villager!=0:
+		fail("merchant sprite touch")
+		return
+	await tap(720,440)
+	if game.modal!="vendor_sell":
+		fail("merchant sell window")
+		return
+	var before:int=game.state.item_counts[1]
+	await tap(980,275)
+	if game.state.item_counts[1]!=before-1:
+		fail("sell crafted bow through merchant")
+		return
+	await snap("merchant")
+	await tap(1032,130)
 	await tap(1170,294)
 	if game.modal!="map":
 		fail("world map button")

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 4
+const VERSION = 5
+const Economy=preload("res://scripts/economy_data.gd")
 const Skills=preload("res://scripts/skill_data.gd")
 const Loot=preload("res://scripts/loot_data.gd")
 const Dungeon=preload("res://scripts/dungeon_data.gd")
@@ -106,6 +107,136 @@ var quest:int=0
 var sidequests:Array=[0,0,0]
 var region:int=0
 var production:float=0.0
+var facilities:Array=[0,0,0]
+var orders:Array=[]
+var completed_orders:int=0
+var contracts:Array=[0,0,0]
+var order_goal:int=0
+
+func near_villager(i:int)->bool:
+	return i>=0 and i<Economy.VILLAGERS.size() and region==0 and dungeon<0 and battle<0 and position.distance_to(point(Economy.VILLAGERS[i].pos))<=1.45
+
+func contract_ready(i:int)->bool:
+	if i<0 or i>=contracts.size() or contracts[i]!=1:return false
+	match i:
+		0:return can_pay(Economy.CONTRACTS[i].cost)
+		1:return defeated.has(0) and defeated.has(1)
+		2:return completed_orders>=order_goal
+	return false
+
+func contract_interact(i:int)->bool:
+	if not near_villager(2) or i<0 or i>=contracts.size():return false
+	if contracts[i]==0:
+		if i==2 and completed_orders>=1000000:return false
+		contracts[i]=1
+		if i==2:order_goal=mini(1000000,completed_orders+1)
+		return true
+	if not contract_ready(i):return false
+	var contract:Dictionary=Economy.CONTRACTS[i]
+	if not spend(contract.cost):return false
+	contracts[i]=2
+	gold+=int(contract.reward[0])
+	var before:int=level
+	gain_xp(int(contract.reward[1]))
+	if level>before:heal()
+	return true
+
+
+func facility_cost(i:int)->Array:
+	var f:Dictionary=Economy.FACILITIES[i]
+	var factor:int=1+int(facilities[i])
+	return [f.gold*factor,f.wood*factor,f.stone*factor]
+
+func facility_allowed(i:int)->bool:
+	return i>=0 and i<facilities.size() and battle<0 and dungeon<0 and facilities[i]<3 and facilities[i]<building_levels[0]
+
+func can_pay(c:Array)->bool:
+	return gold>=c[0] and wood>=c[1] and stone>=c[2]
+
+func build_facility(i:int)->bool:
+	if not facility_allowed(i) or not spend(facility_cost(i)):return false
+	facilities[i]+=1
+	return true
+
+func shop_price(index:int)->int:
+	return int(Economy.SHOP[index].price)-2*maxi(0,int(facilities[0])-1)
+
+func can_buy(index:int)->bool:
+	if index<0 or index>=Economy.SHOP.size() or battle>=0 or dungeon>=0:return false
+	var offer:Dictionary=Economy.SHOP[index]
+	return facilities[0]>=offer.level and gold>=shop_price(index) and item_counts[offer.id]<999
+
+func buy_item(index:int)->bool:
+	if not can_buy(index):return false
+	gold-=shop_price(index)
+	grant_item(int(Economy.SHOP[index].id))
+	return true
+
+func trade_cost(resource:int)->int:
+	return (18 if resource==0 else 20)-maxi(0,int(facilities[0])-1)
+
+func can_trade(resource:int,buy:bool)->bool:
+	if resource<0 or resource>1 or facilities[0]<1 or battle>=0 or dungeon>=0:return false
+	if buy:return gold>=trade_cost(resource) and (wood if resource==0 else stone)<=999990
+	return (wood if resource==0 else stone)>=10 and gold<=999993
+
+func trade(resource:int,buy:bool)->bool:
+	if not can_trade(resource,buy):return false
+	if buy:
+		gold-=trade_cost(resource)
+		if resource==0:wood+=10
+		else:stone+=10
+	else:
+		gold+=6 if resource==0 else 7
+		if resource==0:wood-=10
+		else:stone-=10
+	return true
+
+func queue_capacity()->int:
+	return 1+int(facilities[2])
+
+func order_time(i:int)->int:
+	return maxi(5,int(Economy.ORDERS[i].seconds)-3*maxi(0,int(facilities[1])-1))
+
+func can_order(i:int)->bool:
+	if i<0 or i>=Economy.ORDERS.size() or battle>=0 or dungeon>=0 or orders.size()>=queue_capacity():return false
+	var r:Dictionary=Economy.ORDERS[i]
+	if facilities[1]<r.level or highest_region()<r.region or not can_pay(r.cost):return false
+	if r.input>=0 and available(r.input)<r.count:return false
+	if r.item>=0 and int(item_counts[r.item])+orders.filter(func(o):return Economy.ORDERS[int(o.id)].item==r.item).size()>=999:return false
+	return true
+
+func enqueue_order(i:int)->bool:
+	if not can_order(i):return false
+	var r:Dictionary=Economy.ORDERS[i]
+	if not spend(r.cost):return false
+	if r.input>=0:item_counts[r.input]-=r.count
+	orders.append({"id":i,"duration":order_time(i),"remaining":float(order_time(i))})
+	return true
+
+func advance_orders(dt:float):
+	var remaining:float=dt
+	while not orders.is_empty():
+		var job:Dictionary=orders[0]
+		var spent:float=minf(remaining,float(job.remaining))
+		job.remaining=maxf(0,float(job.remaining)-spent)
+		remaining-=spent
+		if job.remaining>0:return
+		var r:Dictionary=Economy.ORDERS[job.id]
+		# A full inventory cannot destroy or duplicate a crafted output.
+		if r.item>=0:
+			if item_counts[r.item]>=999:return
+			grant_item(r.item)
+			last_loot=-1
+		else:
+			if gold+r.output[0]>1000000 or wood+r.output[1]>1000000 or stone+r.output[2]>1000000:return
+			gold+=r.output[0]
+			wood+=r.output[1]
+			stone+=r.output[2]
+		orders.pop_front()
+		completed_orders=mini(1000000,completed_orders+1)
+		if remaining<=0:return
+
 var battle:int=-1
 var enemy_hp:int=0
 var turn:int=0
@@ -343,13 +474,14 @@ func spend(c:Array)->bool:
 	return true
 
 func produce(dt:float):
-	if battle>=0:return
+	if battle>=0 or dt<=0 or not is_finite(dt):return
+	advance_orders(dt)
 	production+=dt
 	while production>=20:
 		production-=20
-		wood+=int(building_levels[1])*3+int(research[1])*3
-		stone+=int(building_levels[2])*2+int(research[1])*2
-		gold+=int(building_levels[0])*2+int(research[1])*2
+		wood=mini(1000000,wood+int(building_levels[1])*3+int(research[1])*3+int(facilities[2])*2)
+		stone=mini(1000000,stone+int(building_levels[2])*2+int(research[1])*2+int(facilities[2]))
+		gold=mini(1000000,gold+int(building_levels[0])*2+int(research[1])*2)
 
 func gather(i:int)->bool:
 	if dungeon>=0 or i<0 or i>=RESOURCES.size() or resource_region(i)!=region or gathered.has(i) or battle>=0:return false
@@ -615,7 +747,7 @@ func discover(i:int)->bool:
 	return true
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -634,7 +766,7 @@ static func valid_ids(v,max_id:int,max_size:int)->bool:
 
 func restore(original:Dictionary)->bool:
 	var data:Dictionary=original.duplicate(true)
-	var legacy:bool=data.get("version")!=VERSION
+	var legacy:bool=data.get("version") in [1,2,3]
 	if data.get("version")==1:
 		if not valid_fixed(data.get("gear"),6,0,5) or not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,3) or not valid_ids(data.get("party"),6,6) or not valid_ids(data.get("defeated"),4,4) or not valid_ids(data.get("gathered"),8,8):return false
 		data.gear.append_array([0,0,0,0])
@@ -664,8 +796,24 @@ func restore(original:Dictionary)->bool:
 		data.dungeon_chests=[]
 		data.dungeon_traps=[]
 		data.hp=[]
-		data.version=VERSION
+		data.version=4
+	if data.get("version")==4:
+		data.facilities=[0,0,0]
+		data.orders=[]
+		data.completed_orders=0
+		data.contracts=[0,0,0]
+		data.order_goal=0
+		data.production=0.0
+		data.version=5
 	if data.get("version")!=VERSION:return false
+	if not valid_fixed(data.get("contracts",[0,0,0]),3,0,2) or not valid_int(data.get("order_goal",0),0,1000000):return false
+	if not valid_fixed(data.get("facilities"),3,0,3) or not valid_int(data.get("completed_orders"),0,1000000):return false
+	if not typeof(data.get("production")) in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(data.production)) or data.production<0 or data.production>=20:return false
+	if not data.get("orders") is Array or data.orders.size()>1+int(data.facilities[2]):return false
+	for job in data.orders:
+		if not job is Dictionary or not valid_int(job.get("id"),0,Economy.ORDERS.size()-1):return false
+		var r:Dictionary=Economy.ORDERS[int(job.id)]
+		if not valid_int(job.get("duration"),maxi(5,int(r.seconds)-6),int(r.seconds)) or data.facilities[1]<r.level or not typeof(job.get("remaining")) in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(job.remaining)) or job.remaining<0 or job.remaining>job.duration:return false
 	if not data.get("auto_skills",true) is bool:return false
 	for key in ["gold","wood","stone","xp","points"]:
 		if not valid_int(data.get(key),0,1000000):return false
@@ -703,6 +851,17 @@ func restore(original:Dictionary)->bool:
 				if item_id>=0:limit+=int(Loot.ITEMS[item_id].hp)
 			if not valid_int(data.hp[i],0,limit):return false
 		if not data.party.any(func(i):return data.hp[int(i)]>0):return false
+	for f in data.facilities:
+		if f>data.building_levels[0]:return false
+	for job in data.orders:
+		if Economy.ORDERS[int(job.id)].region>unlocked:return false
+	facilities=data.facilities.map(func(v):return int(v))
+	orders=[]
+	for job in data.orders:orders.append({"id":int(job.id),"duration":int(job.duration),"remaining":float(job.remaining)})
+	production=float(data.production)
+	completed_orders=int(data.completed_orders)
+	contracts=data.get("contracts",[0,0,0]).map(func(v):return int(v))
+	order_goal=int(data.get("order_goal",0))
 	gold=int(data.gold)
 	wood=int(data.wood)
 	stone=int(data.stone)

@@ -1,6 +1,7 @@
 extends Node2D
 const Campaign=preload("res://scripts/campaign.gd")
 const Skills=preload("res://scripts/skill_data.gd")
+const Economy=preload("res://scripts/economy_data.gd")
 const Loot=preload("res://scripts/loot_data.gd")
 const Dungeon=preload("res://scripts/dungeon_data.gd")
 const ITEM_ART:Texture2D=preload("res://assets/loot/items.png")
@@ -54,6 +55,10 @@ var path_tiles:Array=[{}, {}, {}]
 var approaching_discovery:int=-1
 var selected_discovery:int=-1
 var selected_slot:int=0
+var recipe_page:int=0
+var vendor_page:int=0
+var approaching_villager:int=-1
+var selected_villager:int=0
 var approaching_gate:int=-1
 var selected_gate:int=0
 var dungeon_nav:AStarGrid2D
@@ -134,6 +139,7 @@ func _process(dt):
 			approaching_npc=false
 			approaching_discovery=-1
 			approaching_gate=-1
+			approaching_villager=-1
 		target=target.clamp(Vector2(1,1),Vector2(23,23))
 		var before:Vector2=state.position
 		state.position=state.position.move_toward(target,dt*3.1)
@@ -141,6 +147,11 @@ func _process(dt):
 		if is_walking:
 			var dir:Vector2=state.position-before
 			if absf(dir.x-dir.y)>0.005:hero_facing=signf(dir.x-dir.y)
+		if approaching_villager>=0 and state.near_villager(approaching_villager):
+			selected_villager=approaching_villager
+			approaching_villager=-1
+			target=state.position
+			modal="villager"
 		if approaching_npc and state.position.distance_to(Campaign.NPC_POS)<1.15:
 			approaching_npc=false
 			target=state.position
@@ -166,7 +177,12 @@ func _process(dt):
 				battle_timer=0
 				target=state.position
 				break
+	if state.battle<0:
+		var completed_before:int=state.completed_orders
 		state.produce(dt)
+		if state.completed_orders>completed_before:
+			tell("Warsztat: ukończono zlecenie!")
+			save_game()
 		save_timer+=dt
 		if save_timer>=10:
 			save_timer=0
@@ -228,11 +244,6 @@ func move_dungeon(dt:float):
 			target=state.position
 			battle_timer=0
 			break
-	state.produce(dt)
-	save_timer+=dt
-	if save_timer>=10:
-		save_timer=0
-		save_game()
 
 func iso(p:Vector2)->Vector2:
 	var rel=p-camera
@@ -475,6 +486,20 @@ func house(p:Vector2,i:int):
 	var r=Rect2(p+Vector2(-58,15),Vector2(116,28))
 	add_label(str(Campaign.BUILDINGS[i].name)+" "+str(state.building_levels[i]),r,Color("#25232b"),Color("#b09a6b"),13,true)
 
+func battle_formation(slot:int, fallback:Vector2)->Vector2:
+	if state.battle<0:return fallback
+	var enemy:Vector2=Campaign.point(state.enemy_data(state.battle).pos)
+	var away:Vector2=(state.position-enemy).normalized()
+	if away.length()<.1:away=Vector2(-1,1).normalized()
+	var directions=[away,away.rotated(PI/2),away.rotated(-PI/2),-away]
+	var side_offset:float=float(slot%3-1)*.84
+	var depth:float=1.5+floori(slot/3.0)*.8
+	for direction in directions:
+		var candidate:Vector2=enemy+direction*depth+direction.orthogonal()*side_offset
+		if state.dungeon<0: return candidate.clamp(Vector2.ONE,Vector2(23,23))
+		if Dungeon.passable(state.dungeon,Vector2i(candidate.round())):return candidate
+	return fallback
+
 func unit(p:Vector2,i:int,bob:float=0.0,enemy:bool=false,multiplier:float=1.0,flip:float=1.0):
 	var scale_f:float=1.55*multiplier
 	var pos:Vector2=p+Vector2(0,roundf(bob))
@@ -543,9 +568,15 @@ func _draw():
 	glow(iso(Campaign.point(Dungeon.MAPS[state.region].entry)),64,Color(.55,.38,.95,.40))
 	var houses=[Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)]
 	if state.region==0:
+		for i in Economy.VILLAGERS.size():objects.append({"p":Campaign.point(Economy.VILLAGERS[i].pos),"kind":"villager","i":i})
 		for i in houses.size():
 			objects.append({"p":houses[i],"kind":"house","i":i})
 			glow(iso(houses[i]),105 if i==0 else 76,Color(1.0,.53,.20,.32))
+		var expansion=[Vector2(1.7,3.8),Vector2(4.5,1.6),Vector2(7.0,3.0)]
+		for i in range(3):
+			if state.facilities[i]>0:
+				objects.append({"p":expansion[i],"kind":"facility","i":i})
+				glow(iso(expansion[i]),78,Color(1.0,.48,.22,.35))
 	else:
 		objects.append({"p":Vector2(3,2),"kind":"camp","i":0})
 		glow(iso(Vector2(3,2)),105,Color(1.0,.48,.22,.46))
@@ -559,7 +590,7 @@ func _draw():
 	for j in state.party.size():
 		var i:int=state.party[j]
 		if state.hp[i]>0:
-			objects.append({"p":state.position+offsets[j],"kind":"hero","i":i})
+			objects.append({"p":battle_formation(j,state.position+offsets[j]),"kind":"hero","i":i})
 	objects.sort_custom(func(a,b):return a.p.x+a.p.y<b.p.x+b.p.y)
 	var tp=iso(target)
 	if target.distance_to(state.position)>0.2 and state.battle<0:
@@ -593,6 +624,19 @@ func _draw():
 			"torch": torch(p)
 			"rock": rock(p)
 			"house": house(p,i)
+			"villager":
+				var v:Dictionary=Economy.VILLAGERS[i]
+				shadow(p,18)
+				art(HERO_ART,int(v.art),p,1.55,1.0,Color.WHITE)
+				var badge:Vector2=p-Vector2(0,104)
+				medallion(badge,14,true)
+				centered(["G","R","!"][i],Rect2(badge-Vector2(12,12),Vector2(24,24)),16,GOLD)
+				add_label(v.name,Rect2(p+Vector2(-83,12),Vector2(166,26)),Color("#382a32"),GOLD,12,true)
+				if state.battle<0:buttons.append({"id":"villager:"+str(i),"rect":Rect2(p+Vector2(-35,-115),Vector2(70,133))})
+			"facility":
+				shadow(p,32)
+				art(LANDMARK_ART,Economy.FACILITIES[i].art,p,1.45+.06*state.facilities[i],1.0,ambient_color())
+				add_label(Economy.FACILITIES[i].name+" "+str(state.facilities[i]),Rect2(p+Vector2(-80,15),Vector2(160,28)),Color("#25232b"),GOLD,13,true)
 			"camp":
 				shadow(p,38)
 				art(OBJECT_ART,5,p,1.65,1.0,ambient_color())
@@ -684,7 +728,7 @@ func draw_dungeon_world():
 	for j in state.party.size():
 		var pos:Vector2=state.position+offsets[j]
 		if not Dungeon.passable(di,Vector2i(pos.round())):pos=state.position+offsets[j]*.35
-		if state.hp[state.party[j]]>0:objects.append({"p":pos,"kind":"hero","i":state.party[j]})
+		if state.hp[state.party[j]]>0:objects.append({"p":battle_formation(j,pos),"kind":"hero","i":state.party[j]})
 	objects.sort_custom(func(a,b):return a.p.x+a.p.y<b.p.x+b.p.y)
 	for obj in objects:
 		var p:Vector2=iso(obj.p)
@@ -781,6 +825,8 @@ func draw_hud():
 	txt("Loch ukończony!" if state.dungeon>=0 and state.dungeon_cleared(state.dungeon) else "Pokonaj strażników i bossa." if state.dungeon>=0 else quests[state.quest],Vector2(42,172),18)
 	txt("Skrzynie "+str(state.dungeon_chests.filter(func(i):return Dungeon.chest_dungeon(i)==state.dungeon).size())+"/2  •  pułapki na planszy" if state.dungeon>=0 else "Odkrycia "+str(state.discovered.filter(func(i):return Campaign.discovery_region(i)==state.region).size())+"/4  •  dotknij kroniki",Vector2(42,197),14,Color("#c4b498"))
 	if state.battle<0 and state.dungeon<0:buttons.append({"id":"journal","rect":quest_rect})
+	if state.region==0 and state.dungeon<0 and state.battle<0:
+		button("village_list",Rect2(22,222,352,42),"Mieszkańcy osady",true)
 	# Circular compass minimap with an isometric projection.
 	var center=Vector2(1179,183)
 	medallion(center,71,true)
@@ -998,7 +1044,134 @@ func draw_modal():
 				txt(b.effect,Vector2(228,y+56),16)
 				var c:Array=state.cost(i)
 				button("upgrade:"+str(i),Rect2(709,y+14,343,54),"%d zł  /  %d dr  /  %d kam"%c,state.gold>=c[0] and state.wood>=c[1] and state.stone>=c[2] and state.building_levels[i]<5 and (i==0 or state.building_levels[i]<=state.building_levels[0]),true)
-			button("research",Rect2(211,646,858,43),"Akademia i badania",true,true)
+			button("research",Rect2(211,646,420,43),"Akademia i badania",true,true)
+			button("facilities",Rect2(643,646,426,43),"Handel i warsztat",true,true)
+		"village_list":
+			heading("Mieszkańcy Embervale",Vector2(214,157),27,GOLD)
+			txt("Wybierz postać, aby podejść i porozmawiać.",Vector2(214,190),17)
+			for i in range(3):
+				var v:Dictionary=Economy.VILLAGERS[i]
+				var y:float=220+i*147
+				box(Rect2(213,y,855,133),Color("#302831"),GOLD,18)
+				art(HERO_ART,int(v.art),Vector2(275,y+110),1.25)
+				txt(v.name+" • "+v.role,Vector2(348,y+36),22,GOLD)
+				txt(v.desc,Vector2(348,y+64),16)
+				button("villager:"+str(i),Rect2(348,y+81,350,42),"Podejdź / porozmawiaj",true,true)
+		"villager":
+			var v:Dictionary=Economy.VILLAGERS[selected_villager]
+			heading(v.name+" • "+v.role,Vector2(214,157),27,GOLD)
+			art(HERO_ART,int(v.art),Vector2(322,435),2.6)
+			txt(v.desc,Vector2(446,223),16,GOLD)
+			if selected_villager<2:
+				var available_now:bool=state.facilities[selected_villager]>0
+				txt("Wszystko gotowe do pracy." if available_now else "Zbuduj odpowiedni budynek, by rozpocząć.",Vector2(446,286),20)
+				button("market" if selected_villager==0 else "workshop",Rect2(446,330,595,60),"Kup przedmioty i surowce" if selected_villager==0 else "Wytwarzaj przedmioty",available_now,true)
+				if selected_villager==0:button("vendor_sell",Rect2(446,408,595,60),"Sprzedaj wolne przedmioty",available_now)
+				button("facilities",Rect2(446,486,595,60),"Rozbuduj osadę",true,true)
+			else:
+				for i in range(3):
+					var contract:Dictionary=Economy.CONTRACTS[i]
+					var y:float=256+i*132
+					box(Rect2(446,y,620,120),Color("#312a34"),GOLD,14)
+					txt(contract.name,Vector2(461,y+25),18,GOLD)
+					txt(contract.desc,Vector2(461,y+49),15)
+					txt("Nagroda: %d zł • %d EXP"%contract.reward,Vector2(461,y+72),14)
+					var phase:int=state.contracts[i]
+					button("contract:"+str(i),Rect2(780,y+76,272,36),"Przyjmij" if phase==0 else "Zakończono" if phase==2 else "Odbierz" if state.contract_ready(i) else "W trakcie",phase==0 or state.contract_ready(i),true)
+		"vendor_sell":
+			heading("Rowan • sprzedaż wyposażenia",Vector2(214,157),25,GOLD)
+			button("market",Rect2(842,110,132,44),"Kupno")
+			txt("Sprzedajesz tylko wolne egzemplarze • złoto "+str(state.gold),Vector2(214,192),17)
+			for j in range(8):
+				var i:int=vendor_page*8+j
+				if i>=Loot.ITEMS.size():break
+				var item:Dictionary=Loot.ITEMS[i]
+				var x:float=213+j%2*432
+				var y:float=216+floori(j/2.0)*100
+				box(Rect2(x,y,420,92),Color("#312a34"),Color(Loot.COLORS[item.rarity]),12)
+				art(ITEM_ART,i,Vector2(x+34,y+65),.9)
+				txt(item.name,Vector2(x+68,y+26),16)
+				txt("Wolne: "+str(state.available(i)),Vector2(x+68,y+49),14)
+				button("sell:"+str(i),Rect2(x+269,y+44,140,38),str(item.value)+" zł",state.available(i)>0,true)
+			button("vendorprev",Rect2(213,636,200,45),"Wstecz",vendor_page>0)
+			centered(str(vendor_page+1)+"/2",Rect2(426,636,433,45),17)
+			button("vendornext",Rect2(869,636,200,45),"Dalej",vendor_page<1)
+		"facilities":
+			heading("Rozbudowa osady",Vector2(214,157),28,GOLD)
+			button("base",Rect2(842,110,132,44),"Osada")
+			txt("Nowe budynki • poziom Twierdzy ogranicza rozwój",Vector2(214,193),17)
+			for i in range(3):
+				var f:Dictionary=Economy.FACILITIES[i]
+				var y:float=214+i*125
+				box(Rect2(211,y,858,115),Color("#302932"),Color("#9d8769"),18)
+				art(LANDMARK_ART,int(f.art),Vector2(270,y+98),1.0)
+				txt(f.name+" • "+str(state.facilities[i])+"/3",Vector2(337,y+28),22,GOLD)
+				txt(f.effect,Vector2(337,y+54),15,PAPER)
+				var c:Array=state.facility_cost(i)
+				button("facility:"+str(i),Rect2(716,y+65,337,40),("Zbuduj" if state.facilities[i]==0 else "Ulepsz")+"  %d zł / %d dr / %d kam"%c,state.facility_allowed(i) and state.can_pay(c),true)
+				if i<2:button("market" if i==0 else "workshop",Rect2(337,y+65,365,40),"Otwórz targowisko" if i==0 else "Otwórz warsztat",state.facilities[i]>0)
+				else:txt("+%d dr i +%d kam / cykl • kolejka %d"%[state.facilities[i]*2,state.facilities[i],state.queue_capacity()],Vector2(337,y+89),15)
+			centered("Buduj, by odblokować handel, receptury i większą kolejkę.",Rect2(211,610,858,65),16,GOLD)
+		"market":
+			heading("Targowisko",Vector2(214,157),28,GOLD)
+			button("vendor_sell",Rect2(653,110,154,44),"Sprzedaj")
+			button("facilities",Rect2(820,110,154,44),"Budynki")
+			txt("Złoto "+str(state.gold)+"    Drewno "+str(state.wood)+"    Kamień "+str(state.stone),Vector2(214,190),18,GOLD)
+			for j in Economy.SHOP.size():
+				var offer:Dictionary=Economy.SHOP[j]
+				var item:Dictionary=Loot.ITEMS[offer.id]
+				var x:float=213+(j%2)*432
+				var y:float=205+floori(j/2.0)*80
+				box(Rect2(x,y,420,73),Color("#312a34"),Color(Loot.COLORS[item.rarity]),14)
+				art(ITEM_ART,int(offer.id),Vector2(x+35,y+57),.77)
+				txt(item.name,Vector2(x+62,y+26),16)
+				txt("Wolne: "+str(state.available(offer.id))+" • "+str(state.item_counts[offer.id])+" szt.",Vector2(x+62,y+49),13)
+				button("buy:"+str(j),Rect2(x+272,y+15,135,44),str(state.shop_price(j))+" zł" if state.facilities[0]>=offer.level else "Targ "+str(offer.level),state.can_buy(j),true)
+			for i in range(2):
+				var x:float=213+i*432
+				box(Rect2(x,538,420,125),Color("#352a36"),GOLD,16)
+				txt("Handel • "+("10 drewna" if i==0 else "10 kamienia"),Vector2(x+15,563),17,GOLD)
+				button("tradebuy:"+str(i),Rect2(x+13,577,190,67),"Kup • "+str(state.trade_cost(i))+" zł",state.can_trade(i,true),true)
+				button("tradesell:"+str(i),Rect2(x+215,577,190,67),"Sprzedaj • "+str(6 if i==0 else 7)+" zł",state.can_trade(i,false))
+		"workshop":
+			heading("Warsztat run",Vector2(214,157),28,GOLD)
+			button("facilities",Rect2(820,110,154,44),"Budynki")
+			txt("Złoto "+str(state.gold)+"    Drewno "+str(state.wood)+"    Kamień "+str(state.stone),Vector2(214,190),17,GOLD)
+			var max_page:int=floori((Economy.ORDERS.size()-1)/3.0)
+			button("recipeprev",Rect2(213,204,120,42),"Wstecz",recipe_page>0)
+			centered("Receptury "+str(recipe_page+1)+"/"+str(max_page+1),Rect2(338,204,227,42),16)
+			button("recipenext",Rect2(570,204,120,42),"Dalej",recipe_page<max_page)
+			for j in range(3):
+				var i:int=recipe_page*3+j
+				if i>=Economy.ORDERS.size():break
+				var r:Dictionary=Economy.ORDERS[i]
+				var y:float=260+j*137
+				box(Rect2(213,y,477,128),Color("#312a34"),Color("#9d8769"),15)
+				if r.item>=0:art(ITEM_ART,int(r.item),Vector2(252,y+92),.88)
+				else:icon(1 if i==9 else 2,Vector2(252,y+57),1.15)
+				txt(r.name,Vector2(290,y+27),18,GOLD)
+				var ingredient:String=Loot.ITEMS[r.input].name+" • wolne "+str(state.available(r.input)) if r.input>=0 else "Partia 18 jednostek"
+				txt(ingredient,Vector2(290,y+51),14)
+				txt("%d zł / %d dr / %d kam"%r.cost,Vector2(290,y+75),14)
+				var label:String="Zleć • "+str(state.order_time(i))+" s"
+				if state.facilities[1]<r.level:label="Warsztat "+str(r.level)
+				elif state.highest_region()<r.region:label="Kraina "+str(r.region+1)
+				button("order:"+str(i),Rect2(290,y+83,382,35),label,state.can_order(i),true)
+			box(Rect2(710,204,359,462),Color("#302831"),GOLD,18)
+			heading("Kolejka "+str(state.orders.size())+"/"+str(state.queue_capacity()),Vector2(729,239),20,GOLD)
+			txt("Ukończone: "+str(state.completed_orders),Vector2(729,265),15)
+			if state.orders.is_empty():
+				centered("Brak zleceń",Rect2(727,297,321,58),19)
+			for j in state.orders.size():
+				var job:Dictionary=state.orders[j]
+				var y:float=282+j*87
+				var recipe:Dictionary=Economy.ORDERS[int(job.id)]
+				box(Rect2(723,y,333,80),Color("#3a3038"),Color("#786755"),12)
+				txt(recipe.name,Vector2(735,y+24),16)
+				txt(("Oczekuje • " if j>0 else "Produkcja • ")+str(ceili(job.remaining))+" s",Vector2(735,y+47),14,GOLD)
+				var fill:float=1.0-float(job.remaining)/job.duration
+				hpbar(Vector2(735,y+58),306,clampf(fill,0,1),GOLD)
+			centered("Czas płynie podczas gry poza walką.",Rect2(720,635,339,25),12,PAPER)
 		"research":
 			heading("Akademia",Vector2(214,157),28,GOLD)
 			button("base",Rect2(842,110,132,44),"Osada")
@@ -1080,7 +1253,7 @@ func draw_modal():
 		"help":
 			heading("Jak grać",Vector2(234,167),29,GOLD)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 0.7.0-alpha • Walka i umiejętności"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 0.8.0-alpha • Gospodarka i osada"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking)
 			if not update_url.is_empty(): button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)
@@ -1108,6 +1281,7 @@ func _input(event):
 	approaching_npc=false
 	approaching_discovery=-1
 	approaching_gate=-1
+	approaching_villager=-1
 	if state.dungeon>=0:set_dungeon_target(uniso(p))
 	else:target=uniso(p).clamp(Vector2.ONE,Vector2(23,23))
 
@@ -1126,6 +1300,12 @@ func action(id:String):
 		"open_update":
 			if not update_url.is_empty(): OS.shell_open(update_url)
 		"auto_skills": state.auto_skills=not state.auto_skills
+		"village_list":modal="village_list"
+		"vendor_sell":
+			vendor_page=0
+			modal="vendor_sell"
+		"vendorprev":vendor_page=maxi(0,vendor_page-1)
+		"vendornext":vendor_page=mini(1,vendor_page+1)
 		"party": modal="party"
 		"inventory":
 			selected_slot=0
@@ -1135,11 +1315,19 @@ func action(id:String):
 			if state.equip_item(selected_hero,selected_slot,-1):save_game()
 		"base": modal="base"
 		"research": modal="research"
+		"facilities": modal="facilities"
+		"market":
+			if state.facilities[0]>0:modal="market"
+		"workshop":
+			if state.facilities[1]>0:modal="workshop"
+		"recipeprev":recipe_page=maxi(0,recipe_page-1)
+		"recipenext":recipe_page=mini(floori((Economy.ORDERS.size()-1)/3.0),recipe_page+1)
 		"map": modal="map"
 		"journal": modal="journal"
 		"pageprev": roster_page=maxi(0,roster_page-1)
 		"pagenext": roster_page=mini(floori((Campaign.HEROES.size()-1)/6.0),roster_page+1)
 		"npc":
+			approaching_villager=-1
 			approaching_gate=-1
 			approaching_discovery=-1
 			if state.position.distance_to(Campaign.NPC_POS)<=1.45:
@@ -1154,6 +1342,7 @@ func action(id:String):
 			if q==2:tell("Zadanie ukończone: nagroda przyznana.")
 			save_game()
 		"home":
+			approaching_villager=-1
 			if state.dungeon>=0:
 				state.leave_dungeon()
 				dungeon_nav=null
@@ -1171,6 +1360,21 @@ func action(id:String):
 			var i:int=int(words[1])
 			var ok:bool=false
 			match words[0]:
+				"villager":
+					if i<0 or i>=Economy.VILLAGERS.size() or state.region!=0 or state.dungeon>=0 or state.battle>=0:return
+					selected_villager=i
+					approaching_npc=false
+					approaching_discovery=-1
+					approaching_gate=-1
+					if state.near_villager(i):
+						target=state.position
+						modal="villager"
+					else:
+						modal=""
+						approaching_villager=i
+						target=Campaign.point(Economy.VILLAGERS[i].pos)
+					return
+				"contract":ok=state.contract_interact(i)
 				"cast":
 					state.queue_skill(i)
 					return
@@ -1191,6 +1395,7 @@ func action(id:String):
 						else:set_dungeon_target(Campaign.point(Dungeon.ENEMIES[i].pos))
 					return
 				"gate":
+					approaching_villager=-1
 					if i!=state.region or state.dungeon>=0 or state.battle>=0:return
 					selected_gate=i
 					approaching_npc=false
@@ -1212,12 +1417,18 @@ func action(id:String):
 						setup_dungeon()
 				"gear": ok=state.equip(i)
 				"upgrade": ok=state.upgrade(i)
+				"facility":ok=state.build_facility(i)
+				"buy":ok=state.buy_item(i)
+				"tradebuy":ok=state.trade(i,true)
+				"tradesell":ok=state.trade(i,false)
+				"order":ok=state.enqueue_order(i)
 				"talent": ok=state.learn(i,0)
 				"vital": ok=state.learn(i,1)
 				"front": ok=state.front(i)
 				"toggle": ok=state.toggle_party(i)
 				"study": ok=state.study(i)
 				"travel":
+					approaching_villager=-1
 					ok=state.travel(i)
 					if ok:
 						modal=""
@@ -1226,6 +1437,7 @@ func action(id:String):
 						target=state.position
 						center_camera()
 				"poi":
+					approaching_villager=-1
 					if i<0 or i>=Campaign.DISCOVERIES.size() or Campaign.discovery_region(i)!=state.region or state.battle>=0:return
 					selected_discovery=i
 					approaching_gate=-1

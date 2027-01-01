@@ -2,6 +2,16 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 0.8.0-alpha — Rozbudowa osady
+
+- Trzy nowe budynki rozbudowywane do poziomu 3: Targowisko (handel i rabaty), Warsztat run (receptury i szybsza produkcja) oraz Magazyn (dodatkowy dochód drewna/kamienia i miejsca w kolejce). Budynki pojawiają się na mapie osady po budowie. Twierdza ogranicza ich poziom.
+- Siedem ofert zakupu wyposażenia i wymiana złota na drewno/kamień w obie strony. Różne ceny kupna i sprzedaży, więc nie można bez końca pomnażać złota.
+- Dziewięć receptur wyposażenia i dwa zlecenia surowcowe. Zlecenia zużywają zasoby i wyłącznie wolne egzemplarze przedmiotów. Legendarne łupy pozostają nagrodami bossów; lepsze receptury wymagają odkrycia dalszych krain.
+- Kolejka od jednej do czterech pozycji, zależna od Magazynu. Zlecenia są wykonywane kolejno, kiedy gra działa poza walką; nie ma odliczania przy zamkniętej aplikacji. Gotowe zlecenie dostarcza przedmiot/surowce tylko raz, pełny magazyn wstrzymuje odbiór.
+- Trzech nowych interaktywnych mieszkańców: Kupiec Rowan (zakup/sprzedaż wyposażenia i surowców), Runmistrz Kael (zlecenia warsztatu), Strażniczka Isolde (trzy jednorazowe kontrakty: dostawa zasobów, bezpieczny trakt, wykonanie zlecenia). Dotknij NPC na mapie lub wybierz go w menu Mieszkańcy osady; drużyna podchodzi, by rozpocząć rozmowę. Nagrody są przyznawane tylko raz.
+- Osada → Handel i warsztat: buduj obiekty, otwieraj targowisko, wybierz recepturę i obserwuj czas. Sprzedaż wyposażenia nadal dostępna w ekwipunku. Bez płatności i konta.
+- Zapis v5 zachowuje wszystkie dotychczasowe postępy i rany bohaterów, preferencję zdolności, nowe budynki, kontrakty, kolejkę, pozostały czas i licznik produkcji. Migracja od v1–v4. Czytelniejszy przestrzenny szyk podczas walki.
+
 ## 0.7.0-alpha — Sztuka walki
 
 - Wszystkich dziesięciu bohaterów ma własną aktywną umiejętność, niezależną od dotychczasowego talentu pasywnego. Talenty wzmacniają zdolności.
@@ -80,6 +90,7 @@ godot --headless --script tests/progression_test.gd
 godot --headless --script tests/discovery_test.gd
 godot --headless --script tests/loot_dungeon_test.gd
 godot --headless --script tests/combat_test.gd
+godot --headless --script tests/economy_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
 ```
@@ -92,9 +103,10 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 3. [x] Pixelartowa oprawa postaci, przeciwników i środowiska, podstawowe efekty i animacja ruchu.
 4. [x] Lochy z osobnymi mapami, łupy o rzadkościach i przedmioty z cechami (0.6.0).
 5. [x] Aktywne umiejętności, statusy, synergie i efekty walki (0.7.0).
-6. [ ] Gospodarka, zadania losowe i rozgałęziona fabuła.
-7. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
-8. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
+6. [x] Rozbudowa osady, gospodarka, handel i produkcja (0.8.0).
+7. [ ] Zadania losowe i rozgałęziona fabuła.
+8. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
+9. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia
 Godot 4.8 • GDScript • GL Compatibility • konfiguracja landscape • zapis JSON z walidacją i atomowym zastąpieniem. Kod nie wymaga dodatkowego pluginu ani klucza API.
