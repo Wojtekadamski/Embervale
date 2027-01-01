@@ -32,6 +32,8 @@ jobs:
           grep -q 'EMBER_PROGRESSION: .*0 failed' /tmp/progression.log
           godot --headless --script tests/discovery_test.gd | tee /tmp/discovery.log
           grep -q 'EMBER_DISCOVERY: .*0 failed' /tmp/discovery.log
+          godot --headless --script tests/loot_dungeon_test.gd | tee /tmp/loot.log
+          grep -q 'EMBER_LOOT_DUNGEON: .*0 failed' /tmp/loot.log
           godot --headless --script tests/pixel_art_test.gd | tee /tmp/pixel.log
           grep -q 'EMBER_PIXEL_ART: .*0 failed' /tmp/pixel.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd | tee /tmp/ui.log

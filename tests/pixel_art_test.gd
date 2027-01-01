@@ -9,7 +9,7 @@ func check(ok:bool,msg:String):
 		printerr("FAIL: "+msg)
 
 func _initialize():
-	for name in ["pixel/heroes","pixel/enemies","pixel/objects","dark/heroes","dark/objects","world/landmarks","world/icons"]:
+	for name in ["pixel/heroes","pixel/enemies","pixel/objects","dark/heroes","dark/objects","world/landmarks","world/icons","loot/dungeon_enemies"]:
 		var tex=load("res://assets/"+name+".png") as Texture2D
 		check(tex!=null,name+" loaded")
 		if tex==null:continue
@@ -40,6 +40,15 @@ func _initialize():
 		var edge:Color=img.get_pixel(0,0)
 		if name=="vignette":check(center.a==0.0 and edge.a>0.25,"vignette dark edges, clear center")
 		else:check(center.a>0.1 and edge.a==0.0,name+" transparent edges and visible center")
+	var items=load("res://assets/loot/items.png") as Texture2D
+	check(items!=null and items.get_size()==Vector2(384,384),"16 loot icons atlas")
+	if items!=null:
+		var img:Image=items.get_image()
+		for i in range(16):
+			var cell=img.get_region(Rect2i(i%4*96,floori(i/4.0)*96,96,96))
+			var bounds=cell.get_used_rect()
+			check(bounds.size.x>=13 and bounds.size.y>=20,"loot icon "+str(i))
+			check(bounds.end.y==96 and bounds.position.x>0 and bounds.end.x<96,"loot padding "+str(i))
 	var title_font=load("res://assets/fonts/Cinzel.ttf") as Font
 	check(title_font!=null,"Cinzel heading font loaded")
 	if title_font!=null:

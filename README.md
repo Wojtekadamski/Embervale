@@ -2,6 +2,17 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki wektorowe i fabuła — bez cudzych assetów.
 
+## 0.6.0-alpha — Podziemia i łupy
+
+- 16 autorskich przedmiotów: sześć broni, pięć pancerzy, pięć amuletów, cztery rzadkości i indywidualne efekty bojowe. Każdy bohater ma trzy oddzielne sloty. Przedmioty można zdobywać, zakładać, zdejmować i sprzedawać tylko gdy ich egzemplarz jest wolny. Poprzedni poziom wzmocnienia bohatera zachowany.
+- Łupy za pierwsze pokonanie wroga, unikalne nagrody z bossów oraz skrzynie. Efekty faktycznie wpływają na kalkulację obrażeń, osłonę, leczenie, odbicie i regenerację.
+- Trzy osobne lochy: Krypta Bez Imion, Lodowe Katakumby i Piekielna Kuźnia. Każdy z czterema nowymi spotkaniami, w tym bossem chronionym przez trzech strażników, dwoma skrzyniami, trzema widocznymi pułapkami i odrębnymi pomieszczeniami. Ściany są fizyczną granicą ścieżki; kliknięty cel wyznacza trasę A*, tapnięcie skrzyni lub wroga prowadzi w jego kierunku. Odkrycie określonej lokacji odblokowuje wejście.
+- W lochu po normalnym zwycięstwie drużyna odzyskuje tylko część HP (pełne przy poziomie lub bossie), pułapka odbiera HP i nie zastępuje śmierci w walce. Można wyjść i wrócić, zachowując pokonanych przeciwników i skrzynie.
+- Zapis v4 obejmuje ekwipunek, HP, położenie w podziemiach, łupy i pułapki. Migracja v1/v2/v3 zachowuje stan, a pokonani wcześniej w kampanii wrogowie przy migracji przyznają należne łupy.
+- Nowe ikonki przedmiotów i oryginalni przeciwnicy (12 sprite'ów). [Opis atlasów](assets/loot/README.md).
+
+Użyj medalionu bohatera → **Ekwipunek**, wybierz slot i załóż dostępny przedmiot. Fioletowa brama na mapie prowadzi do lochu, którego wymagane odkrycie wyświetla się przy wejściu. [Kolejne etapy rozwoju](docs/ROADMAP.md).
+
 ## 0.5.0-alpha — Kroniki Doliny
 
 - Autorski RPG HUD: emblemat królestwa, ikonograficzne zasoby, okrągłe medaliony drużyny i głównych akcji, kompas-minimapa, ozdobne ramy, Cinzel w nagłówkach; czytelny tekst polski.
@@ -59,6 +70,7 @@ godot --headless --editor --import --quit
 godot --headless --script tests/campaign_test.gd
 godot --headless --script tests/progression_test.gd
 godot --headless --script tests/discovery_test.gd
+godot --headless --script tests/loot_dungeon_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
 ```
@@ -69,9 +81,10 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 1. [x] Prototyp: eksploracja, walka, osada, zapis.
 2. [x] Druga faza: regiony, bohaterowie, formacja, talenty, badania, NPC i kampania.
 3. [x] Pixelartowa oprawa postaci, przeciwników i środowiska, podstawowe efekty i animacja ruchu.
-4. [ ] Rozbudowane animacje klatkowe, lochy z osobnymi mapami, łupy o rzadkościach, przedmioty z cechami, zadania losowe.
-5. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
-6. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
+4. [x] Lochy z osobnymi mapami, łupy o rzadkościach i przedmioty z cechami (0.6.0).
+5. [ ] Rozbudowane animacje klatkowe, aktywne umiejętności, gospodarka, zadania losowe i rozgałęziona fabuła.
+6. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
+7. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia
 Godot 4.8 • GDScript • GL Compatibility • konfiguracja landscape • zapis JSON z walidacją i atomowym zastąpieniem. Kod nie wymaga dodatkowego pluginu ani klucza API.

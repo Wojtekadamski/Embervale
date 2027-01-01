@@ -1,6 +1,8 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 3
+const VERSION = 4
+const Loot=preload("res://scripts/loot_data.gd")
+const Dungeon=preload("res://scripts/dungeon_data.gd")
 const HEROES = [
 	{"name":"Alden","role":"Strażnik","hp":156,"atk":17,"def":7,"cost":0,"color":"c49567","skill":"Tarcza — osłania drużynę","talent":"Bastion","passive":"Silniejsza tarcza","region":0},
 	{"name":"Liora","role":"Łuczniczka","hp":98,"atk":25,"def":2,"cost":0,"color":"71b58d","skill":"Strzał — trafienie krytyczne","talent":"Celność","passive":"Mocniejszy krytyk","region":0},
@@ -89,6 +91,14 @@ var research:Array=[0,0,0]
 var defeated:Array=[]
 var gathered:Array=[]
 var discovered:Array=[]
+var item_counts:Array=[]
+var equipment:Array=[]
+var last_loot:int=-1
+var dungeon:int=-1
+var world_return:Vector2=Vector2(4,4)
+var dungeon_defeated:Array=[]
+var dungeon_chests:Array=[]
+var dungeon_traps:Array=[]
 var position:Vector2=Vector2(4,4)
 var hp:Array=[]
 var quest:int=0
@@ -107,13 +117,56 @@ func _init():
 	talents.fill(0)
 	vitality.resize(HEROES.size())
 	vitality.fill(0)
+	item_counts.resize(Loot.ITEMS.size())
+	item_counts.fill(0)
+	equipment.resize(HEROES.size()*3)
+	equipment.fill(-1)
 	heal()
 
 func max_hp(i:int)->int:
-	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10
+	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10+item_stat(i,"hp")
 
 func attack(i:int)->int:
-	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4
+	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")
+
+func item_stat(hero:int,key:String)->int:
+	var total:int=0
+	for slot in range(3):
+		var id:int=equipment[hero*3+slot]
+		if id>=0:total+=int(Loot.ITEMS[id][key])
+	return total
+
+func effect_power(hero:int,effect:String)->int:
+	var total:int=0
+	for slot in range(3):
+		var id:int=equipment[hero*3+slot]
+		if id>=0 and Loot.ITEMS[id].effect==effect:total+=int(Loot.ITEMS[id].power)
+	return total
+
+func available(id:int)->int:
+	if id<0 or id>=Loot.ITEMS.size():return 0
+	return int(item_counts[id])-equipment.count(id)
+
+func grant_item(id:int):
+	if id<0 or id>=Loot.ITEMS.size():return
+	item_counts[id]=mini(999,int(item_counts[id])+1)
+	last_loot=id
+
+func equip_item(hero:int,slot:int,id:int)->bool:
+	if battle>=0 or not owned.has(hero) or slot<0 or slot>2 or id<-1 or id>=Loot.ITEMS.size():return false
+	var index:int=hero*3+slot
+	if equipment[index]==id:return false
+	if id>=0 and (int(Loot.ITEMS[id].slot)!=slot or available(id)<1):return false
+	var old_max:int=max_hp(hero)
+	equipment[index]=id
+	hp[hero]=mini(max_hp(hero),int(hp[hero])+maxi(0,max_hp(hero)-old_max))
+	return true
+
+func sell_item(id:int)->bool:
+	if battle>=0 or available(id)<1:return false
+	item_counts[id]-=1
+	gold+=int(Loot.ITEMS[id].value)
+	return true
 
 func heal():
 	hp=[]
@@ -133,7 +186,7 @@ func highest_region()->int:
 	return 0
 
 func travel(i:int)->bool:
-	if battle>=0 or i<0 or i>highest_region():return false
+	if dungeon>=0 or battle>=0 or i<0 or i>highest_region():return false
 	region=i
 	position=Vector2(4,4)
 	heal()
@@ -231,7 +284,7 @@ func produce(dt:float):
 		gold+=int(building_levels[0])*2+int(research[1])*2
 
 func gather(i:int)->bool:
-	if i<0 or i>=RESOURCES.size() or resource_region(i)!=region or gathered.has(i) or battle>=0:return false
+	if dungeon>=0 or i<0 or i>=RESOURCES.size() or resource_region(i)!=region or gathered.has(i) or battle>=0:return false
 	var r:Dictionary=RESOURCES[i]
 	if position.distance_to(point(r.pos))>1.3:return false
 	match r.type:
@@ -246,18 +299,100 @@ static func point(p:Array)->Vector2:
 	return Vector2(float(p[0]),float(p[1]))
 
 func begin(i:int)->bool:
-	if i<0 or i>=ENEMIES.size() or enemy_region(i)!=region or defeated.has(i) or battle>=0:return false
+	if dungeon>=0 or i<0 or i>=ENEMIES.size() or enemy_region(i)!=region or defeated.has(i) or battle>=0:return false
 	if position.distance_to(point(ENEMIES[i].pos))>float(ENEMIES[i].radius)+0.4:return false
 	battle=i
+	last_loot=-1
 	enemy_hp=ENEMIES[i].hp
 	turn=0
 	result="Do boju!"
 	return true
 
+func dungeon_unlocked(i:int)->bool:
+	return i>=0 and i<Dungeon.MAPS.size() and i<=highest_region() and discovered.has(int(Dungeon.MAPS[i].required))
+
+func enter_dungeon(i:int)->bool:
+	if dungeon>=0 or battle>=0 or i!=region or not dungeon_unlocked(i):return false
+	if position.distance_to(point(Dungeon.MAPS[i].entry))>1.55:return false
+	world_return=position
+	dungeon=i
+	position=Vector2(3,3)
+	last_loot=-1
+	return true
+
+func leave_dungeon()->bool:
+	if dungeon<0 or battle>=0:return false
+	dungeon=-1
+	position=world_return
+	heal()
+	return true
+
+func enemy_data(id:int)->Dictionary:
+	if id>=ENEMIES.size():return Dungeon.ENEMIES[id-ENEMIES.size()]
+	return ENEMIES[id]
+
+func dungeon_cleared(i:int)->bool:
+	return dungeon_defeated.has(i*4+3)
+
+func begin_dungeon(i:int)->bool:
+	if dungeon<0 or battle>=0 or i<0 or i>=Dungeon.ENEMIES.size() or Dungeon.enemy_dungeon(i)!=dungeon or dungeon_defeated.has(i):return false
+	if i%4==3:
+		for j in range(i-3,i):
+			if not dungeon_defeated.has(j):return false
+	var e:Dictionary=Dungeon.ENEMIES[i]
+	if position.distance_to(point(e.pos))>float(e.radius)+0.4:return false
+	battle=ENEMIES.size()+i
+	enemy_hp=int(e.hp)
+	turn=0
+	last_loot=-1
+	result="Do boju!"
+	return true
+
+func open_chest(i:int)->bool:
+	if dungeon<0 or battle>=0 or i<0 or i>=Dungeon.CHESTS.size() or Dungeon.chest_dungeon(i)!=dungeon or dungeon_chests.has(i):return false
+	var c:Dictionary=Dungeon.CHESTS[i]
+	if position.distance_to(point(c.pos))>0.85:return false
+	dungeon_chests.append(i)
+	gold+=int(c.gold)
+	grant_item(int(c.loot))
+	return true
+
+func trigger_trap(i:int)->bool:
+	if dungeon<0 or battle>=0 or i<0 or i>=Dungeon.TRAPS.size() or Dungeon.trap_dungeon(i)!=dungeon or dungeon_traps.has(i):return false
+	var t:Dictionary=Dungeon.TRAPS[i]
+	if position.distance_to(point(t.pos))>0.42:return false
+	for hero in party:
+		if hp[hero]>0:hp[hero]=maxi(1,int(hp[hero])-int(t.damage))
+	dungeon_traps.append(i)
+	return true
+
+func win(e:Dictionary)->String:
+	var id:int=battle
+	var in_dungeon:bool=id>=ENEMIES.size()
+	if in_dungeon:
+		var di:int=id-ENEMIES.size()
+		dungeon_defeated.append(di)
+		grant_item(int(e.loot))
+	else:
+		defeated.append(id)
+		grant_item(int(Loot.WORLD_DROPS[id]))
+	gold+=int(e.gold)
+	battle=-1
+	var before:int=level
+	gain_xp(int(e.xp))
+	if not in_dungeon or level>before or dungeon_cleared(dungeon):
+		heal()
+	else:
+		for i in party:hp[i]=mini(max_hp(i),maxi(1,int(hp[i]))+roundi(max_hp(i)*.27))
+	advance_quest()
+	result="Zwycięstwo! +%d złota, +%d EXP"%[e.gold,e.xp]
+	if last_loot>=0:result+=" • "+Loot.ITEMS[last_loot].name
+	return result
+
 func fight_round()->String:
 	if battle<0:return ""
 	turn+=1
-	var e:Dictionary=ENEMIES[battle]
+	var e:Dictionary=enemy_data(battle)
 	var damage:int=0
 	var alive:Array=party.filter(func(i): return hp[i]>0)
 	if alive.is_empty():return lose()
@@ -273,25 +408,23 @@ func fight_round()->String:
 		if i==7 and turn==1:d*=2+rank
 		if e.pattern in ["frost","blizzard"] and turn%4==0:d=roundi(d*0.65)
 		if alive.has(9) and turn%3==0:d+=5+int(talents[9])*3
-		damage+=maxi(1,d-armor)
+		if turn==1:d+=effect_power(i,"first")
+		if turn%3==0:d+=effect_power(i,"crit")+effect_power(i,"burn")
+		var actual_damage:int=maxi(1,d-armor)
+		damage+=actual_damage
+		var drain:int=effect_power(i,"leech")
+		if drain>0:hp[i]=mini(max_hp(i),int(hp[i])+mini(actual_damage,drain))
 	enemy_hp=maxi(0,enemy_hp-damage)
-	if enemy_hp==0:
-		defeated.append(battle)
-		gold+=int(e.gold)
-		battle=-1
-		var lv_before:int=level
-		gain_xp(int(e.xp))
-		heal()
-		advance_quest()
-		result="Zwycięstwo! +%d złota, +%d EXP"%[e.gold,e.xp]
-		if level>lv_before:result+=" • poziom %d!"%level
-		return result
+	if enemy_hp==0:return win(e)
 	var target:int=alive[0]
-	var hit:int=maxi(1,int(e.atk)-int(HEROES[target].def))
+	var frost:int=0
+	if turn%3==0:
+		for i in alive:frost+=effect_power(i,"frost")
+	var hit:int=maxi(1,int(e.atk)-int(HEROES[target].def)-item_stat(target,"def")-effect_power(target,"ward")-mini(25,frost))
 	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
 	var pattern:String=""
 	if e.pattern in ["cleave","blizzard","inferno"] and turn%3==0:
-		for i in alive:hp[i]=maxi(0,int(hp[i])-maxi(1,roundi(hit*0.45)))
+		for i in alive:hp[i]=maxi(0,int(hp[i])-maxi(1,roundi(hit*0.45)-effect_power(i,"ward")))
 		pattern=" • fala"
 	elif e.pattern=="drain" and turn%3==0:
 		hp[target]=maxi(0,int(hp[target])-hit)
@@ -304,13 +437,17 @@ func fight_round()->String:
 		for i in alive:hp[i]=maxi(0,int(hp[i])-12)
 		pattern=" • pożoga"
 	if alive.has(2) and hp[2]>0 and turn%2==0:
-		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4)
+		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4+effect_power(2,"healing"))
 	if alive.has(5) and hp[5]>0 and turn%3==0:
 		for i in alive:
-			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4)
+			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4+effect_power(5,"healing"))
 	if alive.has(6) and hp[6]>0 and turn%2==0:
-		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4)
+		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4+effect_power(6,"healing"))
 	if party.all(func(i): return hp[i]<=0):return lose()
+	for i in alive:
+		if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+effect_power(i,"regen"))
+	enemy_hp=maxi(0,enemy_hp-effect_power(target,"thorns"))
+	if enemy_hp==0:return win(e)
 	result="Runda %d · zadano %d obrażeń%s"%[turn,damage,pattern]
 	return result
 
@@ -325,7 +462,8 @@ func heal_weakest(alive:Array,amount:int):
 
 func lose()->String:
 	battle=-1
-	position=Vector2(4,4)
+	if dungeon>=0:leave_dungeon()
+	else:position=Vector2(4,4)
 	heal()
 	result="Odwrót do obozu — spróbuj ulepszyć drużynę."
 	return result
@@ -356,7 +494,7 @@ func side_ready(i:int)->bool:
 	return defeated.has(i*4) and defeated.has(i*4+1)
 
 func interact_npc()->int:
-	if battle>=0 or position.distance_to(NPC_POS)>1.45:return -1
+	if dungeon>=0 or battle>=0 or position.distance_to(NPC_POS)>1.45:return -1
 	if sidequests[region]==0:
 		sidequests[region]=1
 		return 1
@@ -375,7 +513,7 @@ func gain_xp(amount:int):
 		points+=2
 
 func discover(i:int)->bool:
-	if i<0 or i>=DISCOVERIES.size() or discovery_region(i)!=region or battle>=0 or discovered.has(i):return false
+	if dungeon>=0 or i<0 or i>=DISCOVERIES.size() or discovery_region(i)!=region or battle>=0 or discovered.has(i):return false
 	if position.distance_to(point(DISCOVERIES[i].pos))>1.5:return false
 	var reward:Array=DISCOVERIES[i].reward
 	gold+=int(reward[0])
@@ -389,7 +527,7 @@ func discover(i:int)->bool:
 	return true
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -408,6 +546,7 @@ static func valid_ids(v,max_id:int,max_size:int)->bool:
 
 func restore(original:Dictionary)->bool:
 	var data:Dictionary=original.duplicate(true)
+	var legacy:bool=data.get("version")!=VERSION
 	if data.get("version")==1:
 		if not valid_fixed(data.get("gear"),6,0,5) or not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,3) or not valid_ids(data.get("party"),6,6) or not valid_ids(data.get("defeated"),4,4) or not valid_ids(data.get("gathered"),8,8):return false
 		data.gear.append_array([0,0,0,0])
@@ -421,21 +560,60 @@ func restore(original:Dictionary)->bool:
 		data.version=2
 	if data.get("version")==2:
 		data.discovered=[]
+		data.version=3
+	if data.get("version")==3:
+		if not valid_ids(data.get("defeated"),ENEMIES.size(),ENEMIES.size()):return false
+		data.item_counts=[]
+		data.item_counts.resize(Loot.ITEMS.size())
+		data.item_counts.fill(0)
+		for i in data.defeated:data.item_counts[Loot.WORLD_DROPS[int(i)]]+=1
+		data.equipment=[]
+		data.equipment.resize(HEROES.size()*3)
+		data.equipment.fill(-1)
+		data.dungeon=-1
+		data.world_return=[4,4]
+		data.dungeon_defeated=[]
+		data.dungeon_chests=[]
+		data.dungeon_traps=[]
+		data.hp=[]
 		data.version=VERSION
 	if data.get("version")!=VERSION:return false
 	for key in ["gold","wood","stone","xp","points"]:
 		if not valid_int(data.get(key),0,1000000):return false
 	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,5) or not valid_int(data.get("region"),0,2):return false
 	if not data.get("pos") is Array or data.pos.size()!=2:return false
+	if not valid_int(data.get("dungeon"),-1,2) or not valid_fixed(data.get("item_counts"),Loot.ITEMS.size(),0,999) or not valid_fixed(data.get("equipment"),HEROES.size()*3,-1,Loot.ITEMS.size()-1):return false
+	if not data.get("world_return") is Array or data.world_return.size()!=2:return false
+	for n in data.world_return:
+		if not typeof(n) in [TYPE_FLOAT,TYPE_INT] or n<0 or n>24:return false
+	var normalized_equipment:Array=data.equipment.map(func(n):return int(n))
+	var normalized_owned:Array=[]
+	if data.get("owned") is Array:normalized_owned=data.owned.map(func(n):return int(n) if typeof(n) in [TYPE_INT,TYPE_FLOAT] else -1)
+	for index in normalized_equipment.size():
+		var id:int=normalized_equipment[index]
+		if id>=0 and (int(Loot.ITEMS[id].slot)!=index%3 or not normalized_owned.has(floori(index/3.0)) or normalized_equipment.count(id)>data.item_counts[id]):return false
 	for item in data.pos:
 		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or item<0 or item>24:return false
 	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),3,0,2):return false
-	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()]]:
+	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()],["dungeon_defeated",Dungeon.ENEMIES.size(),Dungeon.ENEMIES.size()],["dungeon_chests",Dungeon.CHESTS.size(),Dungeon.CHESTS.size()],["dungeon_traps",Dungeon.TRAPS.size(),Dungeon.TRAPS.size()]]:
 		if not valid_ids(data.get(entry[0]),entry[1],entry[2]):return false
 	if data.party.is_empty() or not data.party.all(func(i):return data.owned.has(i)):return false
 	var normalized_defeated:Array=data.defeated.map(func(n):return int(n))
 	var unlocked:int=2 if normalized_defeated.has(7) and normalized_defeated.has(3) else 1 if normalized_defeated.has(3) else 0
 	if data.region>unlocked or data.discovered.any(func(i):return discovery_region(int(i))>unlocked):return false
+	if data.dungeon>=0:
+		if int(data.dungeon)!=int(data.region) or not Dungeon.passable(int(data.dungeon),Vector2i(roundi(data.pos[0]),roundi(data.pos[1]))):return false
+		var found:Array=data.discovered.map(func(n):return int(n))
+		if not found.has(int(Dungeon.MAPS[int(data.dungeon)].required)):return false
+	if not legacy:
+		if not data.get("hp") is Array or data.hp.size()!=HEROES.size():return false
+		for i in HEROES.size():
+			var limit:int=int(HEROES[i].hp)+(int(data.level)-1)*12+int(data.gear[i])*7+int(data.vitality[i])*14+int(data.research[2])*10
+			for slot in range(3):
+				var item_id:int=normalized_equipment[i*3+slot]
+				if item_id>=0:limit+=int(Loot.ITEMS[item_id].hp)
+			if not valid_int(data.hp[i],0,limit):return false
+		if not data.party.any(func(i):return data.hp[int(i)]>0):return false
 	gold=int(data.gold)
 	wood=int(data.wood)
 	stone=int(data.stone)
@@ -454,8 +632,16 @@ func restore(original:Dictionary)->bool:
 	defeated=data.defeated.map(func(n):return int(n))
 	gathered=data.gathered.map(func(n):return int(n))
 	discovered=data.discovered.map(func(n):return int(n))
+	item_counts=data.item_counts.map(func(n):return int(n))
+	equipment=normalized_equipment
+	dungeon=int(data.dungeon)
+	world_return=point(data.world_return)
+	dungeon_defeated=data.dungeon_defeated.map(func(n):return int(n))
+	dungeon_chests=data.dungeon_chests.map(func(n):return int(n))
+	dungeon_traps=data.dungeon_traps.map(func(n):return int(n))
 	sidequests=data.sidequests.map(func(n):return int(n))
 	position=point(data.pos)
 	battle=-1
-	heal()
+	if legacy:heal()
+	else:hp=data.hp.map(func(n):return int(n))
 	return true

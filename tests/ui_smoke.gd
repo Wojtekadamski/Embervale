@@ -140,5 +140,61 @@ func run():
 	if not game.state.discovered.has(0) or game.state.gold!=gold_before+15:
 		fail("discovery reward button")
 		return
+	# Gear detail UI, selecting a real available item and observing stats.
+	await tap(1032,130)
+	game.state.grant_item(0)
+	game.state.grant_item(7)
+	game.state.grant_item(12)
+	await process_frame
+	await process_frame
+	await tap(76,710)
+	if game.modal!="hero":
+		fail("direct hero card")
+		return
+	await tap(770,520)
+	if game.modal!="inventory":
+		fail("equipment menu")
+		return
+	await snap("equipment")
+	var attack_before:int=game.state.attack(0)
+	await tap(526,378)
+	if game.state.equipment[0]!=0 or game.state.attack(0)!=attack_before+5:
+		fail("equip weapon via UI")
+		return
+	await tap(1032,130)
+	# Enter unlocked gate by real touch. First chest is reachable through actual pathfinding.
+	game.state.position=game.state.point(preload("res://scripts/dungeon_data.gd").MAPS[0].entry)
+	game.target=game.state.position
+	game.camera=game.state.position
+	await process_frame
+	await process_frame
+	await tap(640,365)
+	if game.modal!="gate":
+		fail("dungeon gate touch")
+		return
+	await tap(770,525)
+	if game.state.dungeon!=0 or game.modal!="":
+		fail("enter dungeon")
+		return
+	await snap("dungeon")
+	if game.dungeon_nav==null or not game.dungeon_nav.is_point_solid(Vector2i(0,0)):
+		fail("dungeon solid wall")
+		return
+	game.set_dungeon_target(Vector2(5,4))
+	if game.dungeon_path.is_empty():
+		fail("dungeon chest route")
+		return
+	for i in range(40):
+		game.move_dungeon(.1)
+		if game.state.dungeon_chests.has(0):break
+	if not game.state.dungeon_chests.has(0):
+		fail("dungeon path did not open chest")
+		return
+	await process_frame
+	await process_frame
+	await tap(1164,704)
+	if game.state.dungeon!=-1:
+		fail("leave dungeon")
+		return
 	print("EMBER_UI_PASS")
 	quit()
