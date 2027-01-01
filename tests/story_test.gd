@@ -19,7 +19,10 @@ func fight(c,i:int)->bool:
 		if choice.is_empty():break
 		c.take_action(choice.hero,choice.kind)
 	return c.defeated.has(i)
-func invest(c):
+func invest(c,trained:bool=false):
+	if trained:
+		for i in c.party:
+			c.learn_tree(i,0)
 	for i in c.party:
 		c.learn(i,0)
 		c.equip(i)
@@ -28,7 +31,7 @@ func invest(c):
 			for id in range(items.size()-1,-1,-1):
 				if items[id].slot==slot and (c.equipment[i*3+slot]<0 or items[id].rarity>items[c.equipment[i*3+slot]].rarity) and c.equip_item(i,slot,id):break
 	c.study(0)
-func play_branch(branch:int):
+func play_branch(branch:int,trained:bool=false):
 	var c=C.new()
 	c.position=Vector2(12,12)
 	check(not c.choose_act(branch),"distance gate")
@@ -57,7 +60,7 @@ func play_branch(branch:int):
 			var queen:Dictionary=c.enemy_data(15)
 			check(queen.armor==5 if branch==0 else queen.atk==136,"Act III choice changes final boss")
 		for i in range(region*4,region*4+4):
-			invest(c)
+			invest(c,trained)
 			check(fight(c,i),"real economy branch %d encounter %d"%[branch,i])
 		c.position=C.NPC_POS
 		check(c.act_ready(region),"quest ready "+str(region))
@@ -66,6 +69,7 @@ func play_branch(branch:int):
 		check(c.gold==gold+S.ACTS[region].choices[branch].reward[0],"exact gold")
 		check(not c.claim_act(),"no repeat reward")
 	check(c.quest==6 and c.act_claimed==[1,1,1,1],"all acts completed")
+	if trained:check(c.tree_ranks.has(3),"campaign earned a specialization with actual points")
 	check(c.ending()==("Wolne Królestwo" if branch==0 else "Odnowione Przymierze"),"different ending")
 	var saved=C.new()
 	check(saved.restore(JSON.parse_string(JSON.stringify(c.snapshot()))) and saved.snapshot()==c.snapshot(),"entire new campaign save")
@@ -79,6 +83,8 @@ func play_branch(branch:int):
 func _initialize():
 	play_branch(0)
 	play_branch(1)
+	play_branch(0,true)
+	play_branch(1,true)
 	var old=C.new()
 	old.defeated=[3,7,11]
 	old.region=2

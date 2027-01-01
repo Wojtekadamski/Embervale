@@ -2,6 +2,26 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.8.0-alpha — Drzewka klasowe i mistrzostwa
+
+- Każdy z 10 bohaterów ma własne dwie gałęzie po trzy węzły (60 unikatowych węzłów, 20 specjalizacji). Odblokowanie na poziomach drużyny 2 / 5 / 8 kosztuje 1 / 1 / 2 pkt z istniejącej puli rozwoju, wspólnej z atrybutami i talentami. Dwie pierwsze rangi obu gałęzi można łączyć; trzecią rangę można kupić tylko w jednej. Maksymalnie 5 aktywnych węzłów na bohatera. Wszystkie efekty są używane przez silnik, a nie tylko opisane w UI.
+- **Drużyna → Bohaterowie → Rozwój i formacja → Drzewko**. Widoczne wymagania, koszt, efekty, specjalizacja i stan każdej gałęzi. Reset wyłącznie w osadzie po potwierdzeniu zwraca dokładnie wszystkie wydane w drzewku punkty (bez zmiany atrybutów, starych talentów, ekwipunku i postępu). Nauka/reset zabronione w walce. Zapis v14 automatycznie migruje v1–13; wcześniejsze punkty, wyposażenie, talenty i atrybuty pozostają.
+
+| Bohater | Gałąź 1 | Gałąź 2 |
+|---|---|---|
+| Alden | Nieugięty obrońca (osłona tyłu) | Mściciel (front i kontratak) |
+| Liora | Snajper (tył i krytyki) | Łowca znaków (podatność, krwawienie) |
+| Mira | Świetlisty medyk (leczenie ratunkowe) | Kapłanka bojowa (atak i tarcza) |
+| Vey | Piromanta (żar + podatność) | Mag mrozu (spowolnienie i roztrzaskanie) |
+| Bram | Krwawe ostrze (krwawienie i niski HP) | Żelazna furia (obrona i odbicie) |
+| Sera | Strażniczka przysięgi (chroni innych na froncie) | Światło odkupienia (leczenie silniejsze z Mirą) |
+| Nym | Druid odnowy (odnowa i leczenie) | Władca cierni (spowolnienie i obrażenia) |
+| Rook | Skrytobójca (krytyki i otwarcie walki) | Infiltrator (specjalny cios omija wrogą straż) |
+| Iona | Toksykolog (trucizna + płonący wróg) | Mistrz korozji (podatność i penetracja) |
+| Fenn | Bard wojenny (Hymn silniejszy z tyłu) | Pieśniarz ukojenia (odnowa i osłona) |
+
+- AUTO symuluje rozwinięte postacie na kopiach stanu, z nowymi premiami, zasięgiem i efektami. Testy obejmują każdy węzeł, koszty, wymagania, blokady, realne modyfikatory walki i synergie, odczyt zapisu, dotykowy reset oraz pełną kampanię z punktami zdobytymi podczas gry (także bez nowych węzłów).
+
 ## 1.7.0-alpha — Szyk taktyczny i kolizje
 
 - **Front i tył:** w panelu Drużyna aktywne miejsca są podzielone na dwie linie. Dotknij dwóch aktywnych miejsc w osadzie, aby zamienić bohaterów; dotychczasowe podmienianie rezerwy nadal działa. Front: +8% obrażeń w zwarciu i −2 obrażenia od bezpośrednich trafień. Tył: +5% obrażeń dystansowych, −15% obrażeń wręcz, dopóki żyje front. Po upadku frontu tył zostaje odsłonięty. Strażnik i paladyn na froncie chronią innych; wrodzy łucznicy celują w najbardziej rannego bohatera tylnej linii.
@@ -194,6 +214,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 12. [x] Animacje starć i taktyczne AUTO (1.5.0).
 13. [x] Inicjatywa SPD, osobne tury wszystkich jednostek i czteroosobowa drużyna zarządzana w osadzie (1.6.0).
 14. [x] Taktyczny szyk dwóch linii, osłona obrońców i spójna kolizja terenu (1.7.0).
+15. [x] 60 węzłów klasowych, 20 specjalizacji, synergie i bezpieczny reset (1.8.0).
 14. [ ] Kolejne krainy.
 15. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 

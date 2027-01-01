@@ -1,4 +1,5 @@
 extends Node2D
+const Classes=preload("res://scripts/class_tree.gd")
 const Campaign=preload("res://scripts/campaign.gd")
 const Backup=preload("res://scripts/save_backup.gd")
 const Frontier=preload("res://scripts/frontier_data.gd")
@@ -995,6 +996,8 @@ func draw_arena():
 	var i:int=int(arena_anim.actor) if animating else selected_fighter
 	if i>=0:
 		heading(Campaign.HEROES[i].name,Vector2(40,634),22,GOLD)
+		var spec:String=state.specialization(i)
+		if not spec.is_empty():txt(spec,Vector2(238,634),15,GOLD)
 		var special:Dictionary=state.weapon_skill(i)
 		var ready:bool=can_input and state.can_act(i)
 		button("battle_basic",Rect2(38,646,384,74),"Atak podstawowy",ready and state.can_use_action(i,0),true)
@@ -1598,6 +1601,7 @@ func draw_modal():
 			var i:int=selected_hero
 			var h:Dictionary=Campaign.HEROES[i]
 			heading(h.name+" • "+h.role,Vector2(214,157),28,GOLD)
+			button("skilltree",Rect2(488,110,169,44),"Drzewko",true,true)
 			button("attributes",Rect2(668,110,162,44),"Atrybuty",true,true)
 			button("party",Rect2(842,110,132,44),"Drużyna")
 			frame_arch(Rect2(213,200,234,420),Color("#29232e"),Color(h.color).lerp(GOLD,.40))
@@ -1609,6 +1613,8 @@ func draw_modal():
 			txt(Skills.SKILLS[i].name+" • "+str(Skills.SKILLS[i].cd)+" rund odpoczynku",Vector2(478,220),17,Color(Skills.SKILLS[i].color))
 			txt(Skills.SKILLS[i].desc,Vector2(230,683),15,GOLD)
 			txt("Punkty talentów: "+str(state.points),Vector2(478,245),22,GOLD)
+			var master:String=state.specialization(i)
+			centered(master if not master.is_empty() else "Drzewko • "+str(state.tree_rank(i,0)+state.tree_rank(i,1))+"/5 węzłów",Rect2(220,576,220,32),15,GOLD)
 			box(Rect2(477,262,591,103),Color("#2f2933"),Color("#9d8769"),10)
 			txt(h.talent+"  "+str(state.talents[i])+"/3",Vector2(493,291),22,GOLD)
 			txt(h.passive,Vector2(493,320),17)
@@ -1622,6 +1628,41 @@ func draw_modal():
 			button("front:"+str(i),Rect2(477,558,284,58),"Ustaw na froncie",state.at_settlement() and state.party.has(i) and state.party[0]!=i)
 			button("toggle:"+str(i),Rect2(773,558,295,58),"Do rezerwy" if state.party.has(i) else "Do drużyny",state.at_settlement() and (state.party.size()>1 if state.party.has(i) else state.party.size()<state.PARTY_CAP))
 			txt("Zmiana szyku i wymiana tylko w osadzie.",Vector2(477,654),16,Color("#c3b6a2"))
+		"skilltree":
+			var hero:int=selected_hero
+			var spec:String=state.specialization(hero)
+			heading("Drzewko • "+Campaign.HEROES[hero].name,Vector2(214,157),26,GOLD)
+			button("heroback",Rect2(842,110,132,44),"Bohater")
+			button("tree_reset_prompt",Rect2(628,110,200,44),"Reset • "+str(state.tree_invested(hero))+" pkt",state.can_reset_tree(hero))
+			txt("Poziom "+str(state.level)+" • Wolne punkty: "+str(state.points)+" • "+(spec if not spec.is_empty() else "Jedna specjalizacja na bohatera"),Vector2(214,195),18)
+			for branch in 2:
+				var path:Dictionary=Classes.PATHS[hero][branch]
+				var color:Color=FX.color_for(path.icon)
+				var x:float=214+branch*432
+				var rank:int=state.tree_rank(hero,branch)
+				box(Rect2(x,212,418,442),Color("#211d26"),GOLD if rank==3 else color,16)
+				heading_center(path.name,Rect2(x+8,218,402,38),21,color)
+				for n in 3:
+					var node:Array=path.nodes[n]
+					var y:float=269+n*124
+					var learned:bool=n<rank
+					var next:bool=n==rank
+					var available:bool=next and state.can_learn_tree(hero,branch)
+					if n>0:draw_line(Vector2(x+35,y-30),Vector2(x+35,y+18),color if n<=rank else Color("#5b515c"),4,true)
+					box(Rect2(x+10,y,397,111),Color("#3d3a33") if learned else Color("#342b36"),GOLD if learned or available else Color("#635260"),12)
+					medallion(Vector2(x+35,y+33),19,learned or available)
+					centered("✓" if learned else str(n+1),Rect2(x+20,y+18,30,30),18,color)
+					txt(String(node[0]),Vector2(x+61,y+23),19,GOLD if learned else PAPER)
+					wrapped(String(node[1]),Vector2(x+61,y+47),330,14,PAPER,19)
+					var label:String="Odblokowany" if learned else "Specjalizacja zajęta" if n==2 and state.tree_rank(hero,1-branch)==3 else "Najpierw poprzedni węzeł" if not next else "Wymaga poz. "+str(Classes.LEVELS[n]) if state.level<Classes.LEVELS[n] else "Odblokuj • "+str(Classes.COSTS[n])+" pkt" if state.points>=Classes.COSTS[n] else "Potrzeba "+str(Classes.COSTS[n])+" pkt"
+					button("tree_learn:"+str(branch)+":"+str(n),Rect2(x+61,y+74,331,30),label,available,true)
+			centered("Poziomy 2 / 5 / 8 • Wydajesz te same punkty co na atrybuty • Reset w osadzie",Rect2(214,662,848,26),14)
+		"tree_reset":
+			heading("Zresetować drzewko?",Vector2(214,157),26,GOLD)
+			wrapped("Bohater: "+Campaign.HEROES[selected_hero].name+". Otrzymasz z powrotem "+str(state.tree_invested(selected_hero))+" pkt. Atrybuty, stary talent, przedmioty i postęp pozostaną bez zmian.",Vector2(238,247),796,22,PAPER,35)
+			button("tree_reset_confirm",Rect2(238,437,386,64),"Resetuj i zwróć punkty",state.can_reset_tree(selected_hero),true)
+			button("skilltree",Rect2(648,437,386,64),"Anuluj",true)
+
 		"attributes":
 			var hero:int=selected_hero
 			heading("Atrybuty • "+Campaign.HEROES[hero].name,Vector2(214,157),26,GOLD)
@@ -2131,7 +2172,7 @@ func draw_modal():
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.7.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 1.8.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -2228,6 +2269,11 @@ func action(id:String):
 		"help": modal="help"
 		"difficulty":modal="difficulty"
 		"attributes":modal="attributes"
+		"skilltree":modal="skilltree"
+		"tree_reset_prompt":
+			if state.can_reset_tree(selected_hero):modal="tree_reset"
+		"tree_reset_confirm":
+			if state.reset_tree(selected_hero):save_game();modal="skilltree"
 		"backup":
 			backup_status=""
 			backup_candidate=null
@@ -2350,6 +2396,10 @@ func action(id:String):
 			save_game()
 		_:
 			var words=id.split(":")
+			if words.size()==3 and words[0]=="tree_learn":
+				var branch:int=int(words[1]);var node:int=int(words[2])
+				if branch in [0,1] and state.tree_rank(selected_hero,branch)==node and state.learn_tree(selected_hero,branch):save_game()
+				return
 			if words.size()!=2:return
 			var i:int=int(words[1])
 			var ok:bool=false

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 13
+const VERSION = 14
+const Classes=preload("res://scripts/class_tree.gd")
 const PARTY_CAP=4
 const Frontier=preload("res://scripts/frontier_data.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
@@ -105,6 +106,7 @@ var party:Array=[0,1,2]
 var owned:Array=[0,1,2]
 var gear:Array=[]
 var talents:Array=[]
+var tree_ranks:Array=[]
 var vitality:Array=[]
 var points:int=0
 var research:Array=[0,0,0]
@@ -350,6 +352,53 @@ var difficulty:int=1
 var attributes:Array=[]
 const ATTRIBUTE_CAP:int=10
 
+func tree_bonus(hero:int,key:String)->int:
+	return Classes.bonus(tree_ranks,hero,key)
+
+func tree_rank(hero:int,branch:int)->int:
+	return int(tree_ranks[hero*2+branch])
+
+func tree_cost(hero:int,branch:int)->int:
+	var rank:int=tree_rank(hero,branch)
+	return Classes.COSTS[rank] if rank<3 else 0
+
+func can_learn_tree(hero:int,branch:int)->bool:
+	if battle>=0 or hero<0 or hero>=HEROES.size() or not owned.has(hero) or branch<0 or branch>1:return false
+	var rank:int=tree_rank(hero,branch)
+	return rank<3 and level>=Classes.LEVELS[rank] and points>=Classes.COSTS[rank] and (rank!=2 or tree_rank(hero,1-branch)<3)
+
+func learn_tree(hero:int,branch:int)->bool:
+	if not can_learn_tree(hero,branch):return false
+	var before:int=max_hp(hero)
+	points-=tree_cost(hero,branch)
+	tree_ranks[hero*2+branch]+=1
+	if hp[hero]>0:hp[hero]=mini(max_hp(hero),int(hp[hero])+max_hp(hero)-before)
+	return true
+
+func tree_invested(hero:int)->int:
+	return Classes.invested(tree_ranks,hero)
+
+func can_reset_tree(hero:int)->bool:
+	return hero>=0 and hero<HEROES.size() and owned.has(hero) and at_settlement() and tree_invested(hero)>0 and points+tree_invested(hero)<=1000000
+
+func reset_tree(hero:int)->bool:
+	if not can_reset_tree(hero):return false
+	var before:int=max_hp(hero)
+	points+=tree_invested(hero)
+	tree_ranks[hero*2]=0;tree_ranks[hero*2+1]=0
+	if hp[hero]>0:hp[hero]=clampi(int(hp[hero])-(before-max_hp(hero)),1,max_hp(hero))
+	return true
+
+func specialization(hero:int)->String:
+	for branch in 2:
+		if tree_rank(hero,branch)==3:return Classes.PATHS[hero][branch].name
+	return ""
+
+func tree_heal(hero:int,alive:Array,amount:int)->int:
+	var result:int=amount+tree_bonus(hero,"healing")
+	if alive.any(func(i):return hp[i]>0 and float(hp[i])/max_hp(i)<.35):result+=tree_bonus(hero,"emergency_heal")
+	return result
+
 func attribute(hero:int,stat:int)->int:
 	return int(attributes[hero*6+stat])
 
@@ -364,10 +413,10 @@ func attribute_attack(i:int)->int:
 	return attribute(i,0)*(2 if i in [0,4,5] else 1)+attribute(i,1)*(2 if i in [1,7] else 0)+attribute(i,3)*(2 if i in [2,3,6,8,9] else 0)
 
 func defense(i:int)->int:
-	return int(HEROES[i].def)+item_stat(i,"def")+floori(attribute(i,1)/2.0)
+	return int(HEROES[i].def)+item_stat(i,"def")+floori(attribute(i,1)/2.0)+tree_bonus(i,"defense")
 
 func critical_chance(i:int)->int:
-	return 3*attribute(i,5)
+	return 3*attribute(i,5)+tree_bonus(i,"crit")
 
 var last_actor:int=-1
 var actions_in_round:int=0
@@ -391,7 +440,7 @@ func next_budget()->int:
 	return maxi(1,alive_heroes().size()-int(Tactics.DIFFICULTIES[difficulty].speed))
 
 func hero_speed(i:int)->int:
-	var speed:int=BASE_SPEED[i]+3*attribute(i,1)
+	var speed:int=BASE_SPEED[i]+3*attribute(i,1)+tree_bonus(i,"speed")
 	var w:int=equipment[i*3]
 	var a:int=equipment[i*3+1]
 	if w in [1,3]:speed+=5
@@ -543,7 +592,7 @@ func can_reach(i:int,kind:int,j:int)->bool:
 	if not initiative_mode or not frontier_active():return true
 	if j<0 or j>=foe_hp.size() or foe_hp[j]<=0:return false
 	# Defenders intercept melee; bows, magic and support actions can reach over them.
-	return ranged_action(i,kind) or not has_enemy_guard() or enemy_guard(j)
+	return ranged_action(i,kind) or (kind==1 and tree_bonus(i,"pierce_guard")>0) or not has_enemy_guard() or enemy_guard(j)
 
 func can_use_action(i:int,kind:int,j:int=-1)->bool:
 	if not can_act(i) or not can_reach(i,kind,foe_target if j<0 else j):return false
@@ -775,7 +824,7 @@ func tactical_copy():
 	var c=get_script().new()
 	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","result"]:
 		c.set(key,get(key))
-	for key in ["building_levels","party","owned","gear","talents","vitality","research","hp","attributes","equipment","item_counts","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","item_counts","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
 		c.set(key,get(key).duplicate(true))
 	c.simulation=true
 	return c
@@ -830,12 +879,19 @@ func take_action(i:int,kind:int)->bool:
 	if i==7 and first:d*=2+rank
 	if e.pattern in ["frost","blizzard"] and round_no%4==0:d=roundi(d*.65)
 	if alive.has(9) and round_no%3==0:d+=5+int(talents[9])*3
-	if first:d+=effect_power(i,"first")
+	if first:d+=effect_power(i,"first")+tree_bonus(i,"first_damage")
+	if kind==1:d+=tree_bonus(i,"skill_damage")
+	if hp[i]<max_hp(i)/2.0:d+=tree_bonus(i,"low_hp_damage")
+	if status("bleed")>0:d+=tree_bonus(i,"bleeding_damage")
+	if status("slow")>0:d+=tree_bonus(i,"slow_damage")
+	if status("vulnerable")>0:d+=tree_bonus(i,"vulnerable_damage")
+	if front_rank(i) and not ranged_action(i,kind):d+=tree_bonus(i,"front_damage")
+	if not front_rank(i) and ranged_action(i,kind):d+=tree_bonus(i,"rear_damage")
 	if round_no%3==0:d+=effect_power(i,"crit")+effect_power(i,"burn")
 	var corrosion:int=5+int(talents[8])*3 if alive.has(8) else 0
-	var armor:int=maxi(0,int(e.armor)-corrosion-status("vulnerable"))
+	var armor:int=maxi(0,int(e.armor)-corrosion-status("vulnerable")-(tree_bonus(i,"penetration") if status("vulnerable")>0 else 0))
 	if e.pattern=="guard" and round_no%3==0:armor+=10
-	if initiative_mode and frontier_active() and not enemy_guard(foe_target) and has_enemy_guard():armor+=3
+	if initiative_mode and frontier_active() and not enemy_guard(foe_target) and has_enemy_guard() and not (kind==1 and tree_bonus(i,"pierce_guard")>0):armor+=3
 	var dmg:int=rank_damage(i,kind,maxi(1,d-armor)+bonus)
 	# The AI preview uses expected critical damage without touching the actual RNG.
 	if simulation:
@@ -948,22 +1004,28 @@ func cast_skill(i:int,alive:Array)->int:
 	cooldowns[i]=int(Skills.SKILLS[i].cd)
 	last_casts.append(i)
 	match i:
-		0:apply_status("shield",2,12+rank*3+(4 if alive.has(5) else 0)+attribute(i,4))
-		1:bonus=roundi(attack(i)*.45)+rank*4+(9 if status("bleed")>0 else 0)
-		2:heal_weakest(alive,22+rank*5+int(research[2])*4+(7 if alive.has(6) else 0)+effect_power(i,"healing")+3*attribute(i,4))
-		3:apply_status("burn",3,9+rank*3+(5 if status("vulnerable")>0 else 0))
-		4:apply_status("bleed",3,7+rank*3+(5 if hp[i]<max_hp(i)/2 else 0))
+		0:apply_status("shield",2,12+rank*3+(4 if alive.has(5) else 0)+attribute(i,4)+(tree_bonus(i,"shield_rear") if not living_rear().is_empty() else 0))
+		1:
+			bonus=roundi(attack(i)*.45)+rank*4+(9 if status("bleed")>0 else 0)
+			if tree_bonus(i,"mark_on_skill")>0:apply_status("vulnerable",2,tree_bonus(i,"mark_on_skill"))
+		2:heal_weakest(alive,tree_heal(i,alive,22+rank*5+int(research[2])*4+(7 if alive.has(6) else 0)+effect_power(i,"healing")+3*attribute(i,4)))
+		3:
+			apply_status("burn",3,9+rank*3+tree_bonus(i,"burn")+((5+tree_bonus(i,"burn_combo")) if status("vulnerable")>0 else 0))
+			if tree_bonus(i,"slow_on_skill")>0:apply_status("slow",2,tree_bonus(i,"slow_on_skill"))
+		4:apply_status("bleed",3,7+rank*3+tree_bonus(i,"bleed")+(5 if hp[i]<max_hp(i)/2 else 0))
 		5:
-			for j in alive:hp[j]=mini(max_hp(j),int(hp[j])+10+rank*3+effect_power(i,"healing")+3*attribute(i,4))
-			apply_status("shield",2,8+rank*2+attribute(i,4))
+			for j in alive:hp[j]=mini(max_hp(j),int(hp[j])+10+rank*3+effect_power(i,"healing")+3*attribute(i,4)+tree_bonus(i,"healing")+(tree_bonus(i,"heal_mira_combo") if alive.has(2) else 0))
+			apply_status("shield",2,8+rank*2+attribute(i,4)+tree_bonus(i,"shield"))
 		6:
-			apply_status("slow",2,12+rank*3)
-			apply_status("renew",2,8+rank*3+3*attribute(i,4))
+			apply_status("slow",2,12+rank*3+tree_bonus(i,"slow"))
+			apply_status("renew",2,8+rank*3+3*attribute(i,4)+tree_bonus(i,"renew"))
 		7:bonus=roundi(attack(i)*.55)+rank*5+(10 if status("vulnerable")>0 else 0)
 		8:
-			apply_status("poison",3,7+rank*3)
-			apply_status("vulnerable",3,4+rank*2)
-		9:apply_status("rally",2,3+rank*2)
+			apply_status("poison",3,7+rank*3+tree_bonus(i,"poison")+(tree_bonus(i,"poison_combo") if status("burn")>0 else 0))
+			apply_status("vulnerable",3,4+rank*2+tree_bonus(i,"vulnerable"))
+		9:apply_status("rally",2,3+rank*2+tree_bonus(i,"rally")+(tree_bonus(i,"rear_rally") if not front_rank(i) else 0))
+	if tree_bonus(i,"shield_on_skill")>0:apply_status("shield",2,tree_bonus(i,"shield_on_skill"))
+	if tree_bonus(i,"renew_on_skill")>0:apply_status("renew",2,tree_bonus(i,"renew_on_skill"))
 	return bonus
 
 
@@ -972,6 +1034,8 @@ func _init():
 	gear.fill(0)
 	talents.resize(HEROES.size())
 	talents.fill(0)
+	tree_ranks.resize(HEROES.size()*2)
+	tree_ranks.fill(0)
 	vitality.resize(HEROES.size())
 	vitality.fill(0)
 	item_counts.resize(Loot.ITEMS.size())
@@ -983,10 +1047,10 @@ func _init():
 	heal()
 
 func max_hp(i:int)->int:
-	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10+item_stat(i,"hp")+12*attribute(i,2)
+	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10+item_stat(i,"hp")+12*attribute(i,2)+tree_bonus(i,"hp")
 
 func attack(i:int)->int:
-	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")+attribute_attack(i)
+	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")+attribute_attack(i)+tree_bonus(i,"attack")
 
 func item_stat(hero:int,key:String)->int:
 	var total:int=0
@@ -1335,7 +1399,11 @@ func enemy_response(e:Dictionary,alive:Array,round_passives:bool=true)->String:
 	var frost:int=0
 	if turn%3==0:
 		for i in alive:frost+=effect_power(i,"frost")
-	var cover:int=2 if initiative_mode and front_rank(target) else 0
+	var cover:int=0
+	if initiative_mode and front_rank(target):
+		cover=2+tree_bonus(target,"front_guard")
+		for hero in living_front():
+			if hero!=target:cover+=tree_bonus(hero,"ally_front_guard")
 	var hit:int=maxi(1,int(e.atk)-defense(target)-cover-effect_power(target,"ward")-mini(25,frost)-status("shield")-status("slow"))
 	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
 	last_hit=hit
@@ -1367,17 +1435,17 @@ func enemy_response(e:Dictionary,alive:Array,round_passives:bool=true)->String:
 		lose()
 		return pattern
 	if round_passives:party_round_passives(alive)
-	hit_selected(effect_power(target,"thorns"),e)
+	hit_selected(effect_power(target,"thorns")+(tree_bonus(target,"front_thorns") if front_rank(target) else 0),e)
 	return pattern
 
 func party_round_passives(alive:Array):
 	if alive.has(2) and hp[2]>0 and turn%2==0:
-		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4+effect_power(2,"healing")+3*attribute(2,4))
+		heal_weakest(alive,tree_heal(2,alive,18+int(talents[2])*8+int(research[2])*4+effect_power(2,"healing")+3*attribute(2,4)))
 	if alive.has(5) and hp[5]>0 and turn%3==0:
 		for i in alive:
-			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4+effect_power(5,"healing")+3*attribute(5,4))
+			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4+effect_power(5,"healing")+3*attribute(5,4)+tree_bonus(5,"healing"))
 	if alive.has(6) and hp[6]>0 and turn%2==0:
-		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4+effect_power(6,"healing")+3*attribute(6,4))
+		heal_weakest(alive,tree_heal(6,alive,22+int(talents[6])*9+int(research[2])*4+effect_power(6,"healing")+3*attribute(6,4)))
 	if status("renew")>0:heal_weakest(alive,status("renew"))
 	for i in alive:
 		if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+effect_power(i,"regen"))
@@ -1593,7 +1661,7 @@ func is_explored(r:int,p:Vector2)->bool:
 	return explored_lookup.has(Frontier.chunk_id(r,p))
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -1694,6 +1762,11 @@ func restore(original:Dictionary)->bool:
 							data.party[PARTY_CAP-1]=i
 							break
 		data.version=13
+	if data.get("version")==13:
+		data.tree_ranks=[]
+		data.tree_ranks.resize(HEROES.size()*2)
+		data.tree_ranks.fill(0)
+		data.version=14
 	if data.get("version")!=VERSION:return false
 	if not data.get("auto_battle",false) is bool or not data.get("battle_fast",false) is bool:return false
 	if not valid_ids(data.get("explored_chunks"),4*Frontier.CHUNKS*Frontier.CHUNKS,4*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),196,196):return false
@@ -1717,6 +1790,7 @@ func restore(original:Dictionary)->bool:
 	for key in ["gold","wood","stone","xp","points"]:
 		if not valid_int(data.get(key),0,1000000):return false
 	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,6) or not valid_int(data.get("region"),0,3):return false
+	if not valid_fixed(data.get("tree_ranks"),HEROES.size()*2,0,3):return false
 	if not data.get("pos") is Array or data.pos.size()!=2:return false
 	if not valid_int(data.get("dungeon"),-1,Dungeon.MAPS.size()-1) or not valid_fixed(data.get("item_counts"),Loot.ITEMS.size(),0,999) or not valid_fixed(data.get("equipment"),HEROES.size()*3,-1,Loot.ITEMS.size()-1):return false
 	if not data.get("world_return") is Array or data.world_return.size()!=2:return false
@@ -1725,6 +1799,10 @@ func restore(original:Dictionary)->bool:
 	var normalized_equipment:Array=data.equipment.map(func(n):return int(n))
 	var normalized_owned:Array=[]
 	if data.get("owned") is Array:normalized_owned=data.owned.map(func(n):return int(n) if typeof(n) in [TYPE_INT,TYPE_FLOAT] else -1)
+	for i in HEROES.size():
+		var a:int=int(data.tree_ranks[i*2]);var b:int=int(data.tree_ranks[i*2+1])
+		if a==3 and b==3:return false
+		if maxi(a,b)>0 and (not normalized_owned.has(i) or int(data.level)<Classes.LEVELS[maxi(a,b)-1]):return false
 	for index in normalized_equipment.size():
 		var id:int=normalized_equipment[index]
 		if id>=0 and (int(Loot.ITEMS[id].slot)!=index%3 or not normalized_owned.has(floori(index/3.0)) or normalized_equipment.count(id)>data.item_counts[id]):return false
@@ -1762,7 +1840,7 @@ func restore(original:Dictionary)->bool:
 	if not legacy:
 		if not data.get("hp") is Array or data.hp.size()!=HEROES.size():return false
 		for i in HEROES.size():
-			var limit:int=int(HEROES[i].hp)+(int(data.level)-1)*12+int(data.gear[i])*7+int(data.vitality[i])*14+int(data.research[2])*10+12*int(data.attributes[i*6+2])
+			var limit:int=int(HEROES[i].hp)+(int(data.level)-1)*12+int(data.gear[i])*7+int(data.vitality[i])*14+int(data.research[2])*10+12*int(data.attributes[i*6+2])+Classes.bonus(data.tree_ranks,i,"hp")
 			for slot in range(3):
 				var item_id:int=normalized_equipment[i*3+slot]
 				if item_id>=0:limit+=int(Loot.ITEMS[item_id].hp)
@@ -1790,6 +1868,7 @@ func restore(original:Dictionary)->bool:
 	building_levels=data.building_levels.map(func(n):return int(n))
 	gear=data.gear.map(func(n):return int(n))
 	talents=data.talents.map(func(n):return int(n))
+	tree_ranks=data.tree_ranks.map(func(n):return int(n))
 	vitality=data.vitality.map(func(n):return int(n))
 	research=data.research.map(func(n):return int(n))
 	party=data.party.map(func(n):return int(n))

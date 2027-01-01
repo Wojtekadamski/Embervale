@@ -58,6 +58,10 @@ jobs:
           grep -q 'EMBER_AI: .*0 failed' /tmp/ai.log
           godot --headless --script tests/initiative_test.gd | tee /tmp/initiative.log
           grep -q 'EMBER_INITIATIVE: .*0 failed' /tmp/initiative.log
+          godot --headless --script tests/class_tree_test.gd | tee /tmp/class-tree.log
+          grep -q 'EMBER_CLASS_TREE: .*0 failed' /tmp/class-tree.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/class_tree_ui.gd | tee /tmp/class-tree-ui.log
+          grep -q EMBER_TREE_UI_PASS /tmp/class-tree-ui.log
           godot --headless --script tests/formation_test.gd | tee /tmp/formation.log
           grep -q 'EMBER_FORMATION: .*0 failed' /tmp/formation.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/collision_ui.gd | tee /tmp/collision.log
@@ -74,6 +78,8 @@ jobs:
         run: |
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/ui_smoke.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Initiative.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/initiative_ui.gd
+          XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Tree.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/class_tree_ui.gd
+          test -s "$RUNNER_TEMP/Embervale-tree-mastery.png"
           test -s "$RUNNER_TEMP/Embervale.png"
           test -s "$RUNNER_TEMP/Embervale-initiative-order.png"
       - uses: actions/upload-artifact@v4
