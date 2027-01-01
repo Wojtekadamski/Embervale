@@ -1,13 +1,17 @@
 extends RefCounted
-## Pure simulation; UI and persistence are deliberately separate.
-const VERSION = 1
+## Pure simulation; the renderer never changes combat rules.
+const VERSION = 2
 const HEROES = [
-	{"name":"Alden", "role":"Strażnik", "hp":156, "atk":17, "def":7,"cost":0,"color":"c49567","skill":"Tarcza — osłania drużynę"},
-	{"name":"Liora", "role":"Łuczniczka", "hp":98, "atk":25, "def":2,"cost":0,"color":"71b58d","skill":"Strzał — trafienie krytyczne"},
-	{"name":"Mira", "role":"Uzdrowicielka", "hp":90, "atk":12, "def":2,"cost":0,"color":"b0d9ce","skill":"Uzdrowienie — przywraca HP"},
-	{"name":"Vey", "role":"Mag", "hp":86, "atk":32, "def":2,"cost":55,"color":"ad9bdd","skill":"Żar — obrażenia obszarowe"},
-	{"name":"Bram", "role":"Berserker", "hp":124, "atk":27, "def":4,"cost":75,"color":"ec936a","skill":"Gniew — mocniejsze ciosy przy niskim HP"},
-	{"name":"Sera", "role":"Paladynka", "hp":145, "atk":20, "def":6,"cost":90,"color":"f0cc76","skill":"Aegis — leczenie i osłona"}
+	{"name":"Alden","role":"Strażnik","hp":156,"atk":17,"def":7,"cost":0,"color":"c49567","skill":"Tarcza — osłania drużynę","talent":"Bastion","passive":"Silniejsza tarcza","region":0},
+	{"name":"Liora","role":"Łuczniczka","hp":98,"atk":25,"def":2,"cost":0,"color":"71b58d","skill":"Strzał — trafienie krytyczne","talent":"Celność","passive":"Mocniejszy krytyk","region":0},
+	{"name":"Mira","role":"Uzdrowicielka","hp":90,"atk":12,"def":2,"cost":0,"color":"b0d9ce","skill":"Uzdrowienie — przywraca HP","talent":"Łaska","passive":"Większe leczenie","region":0},
+	{"name":"Vey","role":"Mag","hp":86,"atk":32,"def":2,"cost":55,"color":"ad9bdd","skill":"Żar — dodatkowe obrażenia","talent":"Płomień","passive":"Silniejszy Żar","region":0},
+	{"name":"Bram","role":"Berserker","hp":124,"atk":27,"def":4,"cost":75,"color":"ec936a","skill":"Gniew — mocniejsze ciosy przy niskim HP","talent":"Furia","passive":"Większy bonus Gniewu","region":0},
+	{"name":"Sera","role":"Paladynka","hp":145,"atk":20,"def":6,"cost":90,"color":"f0cc76","skill":"Aegis — leczenie całej drużyny","talent":"Światło","passive":"Silniejsze Aegis","region":0},
+	{"name":"Nym","role":"Druid","hp":112,"atk":18,"def":3,"cost":130,"color":"87bc7b","skill":"Odnowa — leczy najsłabszego sojusznika","talent":"Korzenie","passive":"Większa Odnowa","region":1},
+	{"name":"Rook","role":"Łotrzyk","hp":91,"atk":35,"def":3,"cost":145,"color":"759ca9","skill":"Zasadzka — potężny pierwszy atak","talent":"Cień","passive":"Silniejsza Zasadzka","region":1},
+	{"name":"Iona","role":"Alchemiczka","hp":102,"atk":28,"def":3,"cost":185,"color":"deaa68","skill":"Kwas — osłabia pancerz wroga","talent":"Destylacja","passive":"Silniejsza korozja","region":2},
+	{"name":"Fenn","role":"Bard","hp":105,"atk":15,"def":3,"cost":180,"color":"b9a2c6","skill":"Hymn — wzmacnia ataki całej drużyny","talent":"Harmonia","passive":"Silniejszy Hymn","region":2}
 ]
 const BUILDINGS = [
 	{"name":"Twierdza","gold":55,"wood":35,"stone":20,"effect":"Odblokowuje dalszy rozwój"},
@@ -16,72 +20,158 @@ const BUILDINGS = [
 	{"name":"Kuźnia","gold":40,"wood":20,"stone":20,"effect":"+ 3 ataku za poziom"},
 	{"name":"Karczma","gold":40,"wood":25,"stone":15,"effect":"Tańsze rekrutacje"}
 ]
+const REGIONS=[
+	{"name":"Dolina Żaru","subtitle":"Zielone lasy i pierwsza osada","npc":"Starsza Elara","task":"Pomoc dla osady","desc":"Zbierz cztery złoża w Dolinie Żaru.","resource_count":4,"reward":65},
+	{"name":"Srebrne Przełęcze","subtitle":"Śnieg, kryształ i lodowa forteca","npc":"Kapitan Orin","task":"Zaginiony patrol","desc":"Pokonaj dwa pierwsze wrogie oddziały.","resource_count":0,"reward":120},
+	{"name":"Popielne Ruiny","subtitle":"Spękane ziemie i serce pradawnej klątwy","npc":"Archiwistka Nyra","task":"Echa przeszłości","desc":"Zbierz trzy złoża i pokonaj dwa oddziały.","resource_count":3,"reward":200}
+]
+const RESEARCH=[
+	{"name":"Taktyka","effect":"+4 ataku całej drużynie / poziom","gold":70,"wood":25,"stone":20},
+	{"name":"Gospodarka","effect":"+3 drewna, +2 kamienia i +2 złota / cykl","gold":65,"wood":30,"stone":25},
+	{"name":"Medycyna","effect":"+10 HP wszystkim i +4 do leczenia / poziom","gold":80,"wood":25,"stone":25}
+]
 const ENEMIES = [
-	{"name":"Leśny wilk","pos":[9,7],"hp":125,"atk":20,"gold":25,"xp":25,"radius":0.95,"color":"849fba"},
-	{"name":"Zbójcy","pos":[14,9],"hp":195,"atk":31,"gold":40,"xp":40,"radius":1.0,"color":"ba8560"},
-	{"name":"Kamienny golem","pos":[16,17],"hp":310,"atk":39,"gold":65,"xp":65,"radius":1.2,"color":"a59b8c"},
-	{"name":"Strażnik Otchłani","pos":[22,17],"hp":650,"atk":52,"gold":150,"xp":150,"radius":1.4,"color":"bf84c8"}
+	{"name":"Leśny wilk","pos":[9,7],"hp":125,"atk":20,"gold":25,"xp":25,"radius":0.95,"color":"849fba","pattern":"normal","armor":0},
+	{"name":"Zbójcy","pos":[14,9],"hp":195,"atk":31,"gold":40,"xp":40,"radius":1.0,"color":"ba8560","pattern":"normal","armor":2},
+	{"name":"Kamienny golem","pos":[16,17],"hp":310,"atk":39,"gold":65,"xp":65,"radius":1.2,"color":"a59b8c","pattern":"guard","armor":5},
+	{"name":"Strażnik Otchłani","pos":[22,17],"hp":650,"atk":52,"gold":150,"xp":150,"radius":1.4,"color":"bf84c8","pattern":"cleave","armor":4},
+	{"name":"Lodowy ryś","pos":[9,5],"hp":430,"atk":47,"gold":75,"xp":85,"radius":1.0,"color":"b9e3eb","pattern":"frost","armor":4},
+	{"name":"Kryształowy strażnik","pos":[14,11],"hp":560,"atk":59,"gold":95,"xp":105,"radius":1.1,"color":"70a5bb","pattern":"guard","armor":8},
+	{"name":"Biała Wiedźma","pos":[17,18],"hp":610,"atk":62,"gold":110,"xp":135,"radius":1.1,"color":"c9c4ef","pattern":"frost","armor":5},
+	{"name":"Król Zimy","pos":[22,17],"hp":1220,"atk":78,"gold":250,"xp":260,"radius":1.4,"color":"93cce5","pattern":"blizzard","armor":9},
+	{"name":"Popielny ogar","pos":[8,8],"hp":700,"atk":75,"gold":130,"xp":155,"radius":0.95,"color":"d28267","pattern":"cleave","armor":6},
+	{"name":"Rycerz Echa","pos":[14,7],"hp":930,"atk":90,"gold":170,"xp":185,"radius":1.0,"color":"a58c95","pattern":"guard","armor":12},
+	{"name":"Żarłoczny cień","pos":[17,17],"hp":1080,"atk":95,"gold":200,"xp":230,"radius":1.2,"color":"aa719c","pattern":"drain","armor":8},
+	{"name":"Władca Popiołu","pos":[22,20],"hp":2150,"atk":115,"gold":500,"xp":550,"radius":1.5,"color":"df7966","pattern":"inferno","armor":13}
 ]
 const RESOURCES = [
 	{"pos":[5,8],"type":"wood","amount":18}, {"pos":[8,12],"type":"wood","amount":20},
 	{"pos":[11,4],"type":"stone","amount":16}, {"pos":[16,6],"type":"stone","amount":20},
 	{"pos":[12,15],"type":"gold","amount":30}, {"pos":[17,12],"type":"wood","amount":25},
-	{"pos":[20,9],"type":"gold","amount":45}, {"pos":[20,21],"type":"stone","amount":30}
+	{"pos":[20,9],"type":"gold","amount":45}, {"pos":[20,21],"type":"stone","amount":30},
+	{"pos":[5,7],"type":"stone","amount":30},{"pos":[7,11],"type":"wood","amount":32},
+	{"pos":[11,4],"type":"gold","amount":50},{"pos":[14,5],"type":"stone","amount":38},
+	{"pos":[12,15],"type":"wood","amount":35},{"pos":[17,12],"type":"gold","amount":65},
+	{"pos":[20,8],"type":"stone","amount":55},{"pos":[20,22],"type":"gold","amount":90},
+	{"pos":[5,7],"type":"gold","amount":80},{"pos":[7,11],"type":"wood","amount":50},
+	{"pos":[11,4],"type":"stone","amount":55},{"pos":[16,5],"type":"gold","amount":100},
+	{"pos":[12,15],"type":"wood","amount":65},{"pos":[17,12],"type":"stone","amount":75},
+	{"pos":[20,9],"type":"gold","amount":130},{"pos":[20,22],"type":"stone","amount":90}
 ]
-var gold:int = 65
-var wood:int = 25
-var stone:int = 15
-var level:int = 1
-var xp:int = 0
-var building_levels:Array = [1,1,1,1,1]
-var party:Array = [0,1,2]
-var gear:Array = [0,0,0,0,0,0]
-var defeated:Array = []
-var gathered:Array = []
-var position:Vector2 = Vector2(4,4)
-var hp:Array = []
-var quest:int = 0
-var production:float = 0.0
-var battle:int = -1
-var enemy_hp:int = 0
-var turn:int = 0
-var result:String = ""
+const NPC_POS=Vector2(5,3)
+var gold:int=65
+var wood:int=25
+var stone:int=15
+var level:int=1
+var xp:int=0
+var building_levels:Array=[1,1,1,1,1]
+var party:Array=[0,1,2]
+var owned:Array=[0,1,2]
+var gear:Array=[]
+var talents:Array=[]
+var vitality:Array=[]
+var points:int=0
+var research:Array=[0,0,0]
+var defeated:Array=[]
+var gathered:Array=[]
+var position:Vector2=Vector2(4,4)
+var hp:Array=[]
+var quest:int=0
+var sidequests:Array=[0,0,0]
+var region:int=0
+var production:float=0.0
+var battle:int=-1
+var enemy_hp:int=0
+var turn:int=0
+var result:String=""
 
 func _init():
+	gear.resize(HEROES.size())
+	gear.fill(0)
+	talents.resize(HEROES.size())
+	talents.fill(0)
+	vitality.resize(HEROES.size())
+	vitality.fill(0)
 	heal()
 
 func max_hp(i:int)->int:
-	return int(HEROES[i].hp) + (level-1)*12 + int(gear[i])*7
+	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10
 
 func attack(i:int)->int:
-	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5
+	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4
 
 func heal():
 	hp=[]
 	for i in HEROES.size():
 		hp.append(max_hp(i))
 
+static func enemy_region(i:int)->int:
+	return floori(i/4.0)
+static func resource_region(i:int)->int:
+	return floori(i/8.0)
+
+func highest_region()->int:
+	if defeated.has(7) and defeated.has(3): return 2
+	if defeated.has(3): return 1
+	return 0
+
+func travel(i:int)->bool:
+	if battle>=0 or i<0 or i>highest_region():return false
+	region=i
+	position=Vector2(4,4)
+	heal()
+	return true
+
+func recruit_cost(i:int)->int:
+	return maxi(15,int(HEROES[i].cost)-(int(building_levels[4])-1)*10)
+
 func recruit(i:int)->bool:
-	if i<0 or i>=HEROES.size() or party.has(i) or party.size()>=6:
+	if i<0 or i>=HEROES.size() or owned.has(i) or int(HEROES[i].region)>highest_region() or battle>=0:
 		return false
-	var cost:int = maxi(15, int(HEROES[i].cost)-(int(building_levels[4])-1)*10)
-	if gold<cost or battle>=0:
-		return false
-	gold-=cost
-	party.append(i)
+	var c:int=recruit_cost(i)
+	if gold<c:return false
+	gold-=c
+	owned.append(i)
+	if party.size()<6:party.append(i)
 	hp[i]=max_hp(i)
 	return true
 
+func toggle_party(i:int)->bool:
+	if battle>=0 or not owned.has(i):return false
+	if party.has(i):
+		if party.size()==1:return false
+		party.erase(i)
+	else:
+		if party.size()>=6:return false
+		party.append(i)
+	return true
+
+func front(i:int)->bool:
+	if battle>=0 or not party.has(i) or party[0]==i:return false
+	party.erase(i)
+	party.push_front(i)
+	return true
+
 func equip(i:int)->bool:
-	if not party.has(i) or battle>=0 or gear[i]>=5:
-		return false
-	var cost:int=20+int(gear[i])*20
-	if gold<cost or stone<5:
-		return false
-	gold-=cost
+	if not owned.has(i) or battle>=0 or gear[i]>=5:return false
+	var c:int=20+int(gear[i])*20
+	if gold<c or stone<5:return false
+	gold-=c
 	stone-=5
 	gear[i]+=1
 	hp[i]=mini(max_hp(i),int(hp[i])+7)
+	return true
+
+func learn(i:int,branch:int)->bool:
+	if not owned.has(i) or battle>=0 or points<=0 or branch<0 or branch>1:return false
+	if branch==0:
+		if talents[i]>=3:return false
+		talents[i]+=1
+	else:
+		if vitality[i]>=3 or talents[i]<1:return false
+		vitality[i]+=1
+		hp[i]=mini(max_hp(i),int(hp[i])+14)
+	points-=1
 	return true
 
 func cost(i:int)->Array:
@@ -89,39 +179,48 @@ func cost(i:int)->Array:
 	return [int(BUILDINGS[i].gold)*lv,int(BUILDINGS[i].wood)*lv,int(BUILDINGS[i].stone)*lv]
 
 func upgrade(i:int)->bool:
-	if i<0 or i>=BUILDINGS.size() or battle>=0 or building_levels[i]>=5:
-		return false
-	if i!=0 and building_levels[i]>=building_levels[0]+1:
-		return false
+	if i<0 or i>=BUILDINGS.size() or battle>=0 or building_levels[i]>=5:return false
+	if i!=0 and building_levels[i]>=building_levels[0]+1:return false
 	var c:Array=cost(i)
-	if gold<c[0] or wood<c[1] or stone<c[2]:
-		return false
-	gold-=c[0]
-	wood-=c[1]
-	stone-=c[2]
+	if not spend(c):return false
 	building_levels[i]+=1
 	return true
 
+func research_cost(i:int)->Array:
+	var lv:int=1+int(research[i])
+	return [int(RESEARCH[i].gold)*lv,int(RESEARCH[i].wood)*lv,int(RESEARCH[i].stone)*lv]
+
+func study(i:int)->bool:
+	if i<0 or i>=RESEARCH.size() or battle>=0 or research[i]>=4 or research[i]>=building_levels[0]:return false
+	if not spend(research_cost(i)): return false
+	research[i]+=1
+	if i==2: heal()
+	return true
+
+func spend(c:Array)->bool:
+	if gold<c[0] or wood<c[1] or stone<c[2]:return false
+	gold-=c[0]
+	wood-=c[1]
+	stone-=c[2]
+	return true
+
 func produce(dt:float):
-	if battle>=0:
-		return
+	if battle>=0:return
 	production+=dt
 	while production>=20:
 		production-=20
-		wood+=int(building_levels[1])*3
-		stone+=int(building_levels[2])*2
-		gold+=int(building_levels[0])*2
+		wood+=int(building_levels[1])*3+int(research[1])*3
+		stone+=int(building_levels[2])*2+int(research[1])*2
+		gold+=int(building_levels[0])*2+int(research[1])*2
 
 func gather(i:int)->bool:
-	if i<0 or i>=RESOURCES.size() or gathered.has(i) or battle>=0:
-		return false
+	if i<0 or i>=RESOURCES.size() or resource_region(i)!=region or gathered.has(i) or battle>=0:return false
 	var r:Dictionary=RESOURCES[i]
-	if position.distance_to(point(r.pos))>1.3:
-		return false
+	if position.distance_to(point(r.pos))>1.3:return false
 	match r.type:
-		"wood": wood+=r.amount
-		"stone": stone+=r.amount
-		"gold": gold+=r.amount
+		"wood":wood+=r.amount
+		"stone":stone+=r.amount
+		"gold":gold+=r.amount
 	gathered.append(i)
 	advance_quest()
 	return true
@@ -130,10 +229,8 @@ static func point(p:Array)->Vector2:
 	return Vector2(float(p[0]),float(p[1]))
 
 func begin(i:int)->bool:
-	if i<0 or i>=ENEMIES.size() or defeated.has(i) or battle>=0:
-		return false
-	if position.distance_to(point(ENEMIES[i].pos))>float(ENEMIES[i].radius)+0.4:
-		return false
+	if i<0 or i>=ENEMIES.size() or enemy_region(i)!=region or defeated.has(i) or battle>=0:return false
+	if position.distance_to(point(ENEMIES[i].pos))>float(ENEMIES[i].radius)+0.4:return false
 	battle=i
 	enemy_hp=ENEMIES[i].hp
 	turn=0
@@ -141,61 +238,83 @@ func begin(i:int)->bool:
 	return true
 
 func fight_round()->String:
-	if battle<0:
-		return ""
+	if battle<0:return ""
 	turn+=1
+	var e:Dictionary=ENEMIES[battle]
 	var damage:int=0
-	var alive:Array=[]
-	for i in party:
-		if hp[i]<=0:
-			continue
-		alive.append(i)
+	var alive:Array=party.filter(func(i): return hp[i]>0)
+	if alive.is_empty():return lose()
+	var corrosion:int=5+int(talents[8])*3 if alive.has(8) else 0
+	var armor:int=maxi(0,int(e.armor)-corrosion)
+	if e.pattern=="guard" and turn%3==0:armor+=10
+	for i in alive:
 		var d:int=attack(i)
-		if i==1 and turn%3==0: d*=2
-		if i==3 and turn%3==0: d+=18
-		if i==4 and hp[i]<max_hp(i)/2: d+=15
-		damage+=d
-	if alive.is_empty():
-		return lose()
+		var rank:int=talents[i]
+		if i==1 and turn%3==0:d=d*2+rank*8
+		if i==3 and turn%3==0:d+=18+rank*12
+		if i==4 and hp[i]<max_hp(i)/2:d+=15+rank*10
+		if i==7 and turn==1:d*=2+rank
+		if e.pattern in ["frost","blizzard"] and turn%4==0:d=roundi(d*0.65)
+		if alive.has(9) and turn%3==0:d+=5+int(talents[9])*3
+		damage+=maxi(1,d-armor)
 	enemy_hp=maxi(0,enemy_hp-damage)
 	if enemy_hp==0:
-		var e:Dictionary=ENEMIES[battle]
 		defeated.append(battle)
 		gold+=int(e.gold)
 		xp+=int(e.xp)
 		battle=-1
+		var lv_before:int=level
 		while xp>=level*45:
 			xp-=level*45
 			level+=1
+			points+=2
 		heal()
 		advance_quest()
 		result="Zwycięstwo! +%d złota, +%d EXP"%[e.gold,e.xp]
+		if level>lv_before:result+=" • poziom %d!"%level
 		return result
 	var target:int=alive[0]
-	var hit:int=maxi(1,int(ENEMIES[battle].atk)-int(HEROES[target].def))
-	if alive.has(0) and turn%3==0: hit=roundi(hit*0.55)
-	if battle==3 and turn%3==0:
-		for i in alive: hp[i]=maxi(0,int(hp[i])-maxi(1,hit/2))
+	var hit:int=maxi(1,int(e.atk)-int(HEROES[target].def))
+	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
+	var pattern:String=""
+	if e.pattern in ["cleave","blizzard","inferno"] and turn%3==0:
+		for i in alive:hp[i]=maxi(0,int(hp[i])-maxi(1,roundi(hit*0.45)))
+		pattern=" • fala"
+	elif e.pattern=="drain" and turn%3==0:
+		hp[target]=maxi(0,int(hp[target])-hit)
+		enemy_hp=mini(int(e.hp),enemy_hp+roundi(hit*0.7))
+		pattern=" • wysysanie"
 	else:
 		hp[target]=maxi(0,int(hp[target])-hit)
+		if e.pattern in ["frost","blizzard"] and turn%4==0:pattern=" • mróz"
+	if e.pattern=="inferno" and turn%5==0:
+		for i in alive:hp[i]=maxi(0,int(hp[i])-12)
+		pattern=" • pożoga"
 	if alive.has(2) and hp[2]>0 and turn%2==0:
-		for i in alive:
-			if hp[i]>0 and hp[i]<max_hp(i):
-				hp[i]=mini(max_hp(i),int(hp[i])+18)
-				break
+		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4)
 	if alive.has(5) and hp[5]>0 and turn%3==0:
 		for i in alive:
-			if hp[i]>0: hp[i]=mini(max_hp(i),int(hp[i])+8)
-	if party.all(func(i): return hp[i]<=0):
-		return lose()
-	result="Runda %d · zadano %d obrażeń"%[turn,damage]
+			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4)
+	if alive.has(6) and hp[6]>0 and turn%2==0:
+		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4)
+	if party.all(func(i): return hp[i]<=0):return lose()
+	result="Runda %d · zadano %d obrażeń%s"%[turn,damage,pattern]
 	return result
+
+func heal_weakest(alive:Array,amount:int):
+	var best:int=-1
+	var ratio:float=1.0
+	for i in alive:
+		if hp[i]>0 and float(hp[i])/max_hp(i)<ratio:
+			best=i
+			ratio=float(hp[i])/max_hp(i)
+	if best>=0:hp[best]=mini(max_hp(best),int(hp[best])+amount)
 
 func lose()->String:
 	battle=-1
 	position=Vector2(4,4)
 	heal()
-	result="Odwrót do osady — spróbuj ulepszyć drużynę."
+	result="Odwrót do obozu — spróbuj ulepszyć drużynę."
 	return result
 
 func advance_quest():
@@ -209,43 +328,95 @@ func advance_quest():
 	if quest==2 and defeated.has(3):
 		quest=3
 		gold+=100
+	if quest==3 and defeated.has(7):
+		quest=4
+		gold+=150
+	if quest==4 and defeated.has(11):
+		quest=5
+		gold+=300
+
+func side_ready(i:int)->bool:
+	if i<0 or i>=REGIONS.size():return false
+	var n:int=gathered.filter(func(j): return resource_region(j)==i).size()
+	if n<int(REGIONS[i].resource_count):return false
+	if i==0:return true
+	return defeated.has(i*4) and defeated.has(i*4+1)
+
+func interact_npc()->int:
+	if battle>=0 or position.distance_to(NPC_POS)>1.45:return -1
+	if sidequests[region]==0:
+		sidequests[region]=1
+		return 1
+	if sidequests[region]==1 and side_ready(region):
+		sidequests[region]=2
+		gold+=int(REGIONS[region].reward)
+		points+=1
+		return 2
+	return 0
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"gear":gear.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"pos":[position.x,position.y],"quest":quest}
+	return {"version":VERSION,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
-func restore(data:Dictionary)->bool:
-	if data.get("version")!=VERSION:
-		return false
-	for key in ["gold","wood","stone","level","xp","quest"]:
-		if not data.has(key) or not (typeof(data[key]) in [TYPE_INT,TYPE_FLOAT]) or data[key]<0 or data[key]>1000000:
-			return false
-	for key in ["building_levels","gear","party","defeated","gathered","pos"]:
-		if not data.get(key) is Array:
-			return false
-	if data.building_levels.size()!=5 or data.gear.size()!=6 or data.pos.size()!=2 or data.party.is_empty() or data.party.size()>6: return false
+static func valid_int(v,lo:int,hi:int)->bool:
+	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
+
+static func valid_fixed(v,n:int,lo:int,hi:int)->bool:
+	if not v is Array or v.size()!=n:return false
+	return v.all(func(i):return valid_int(i,lo,hi))
+
+static func valid_ids(v,max_id:int,max_size:int)->bool:
+	if not v is Array or v.size()>max_size:return false
+	var seen:Array=[]
+	for i in v:
+		if not valid_int(i,0,max_id-1) or seen.has(i):return false
+		seen.append(i)
+	return true
+
+func restore(original:Dictionary)->bool:
+	var data:Dictionary=original.duplicate(true)
+	if data.get("version")==1:
+		if not valid_fixed(data.get("gear"),6,0,5) or not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,3) or not valid_ids(data.get("party"),6,6) or not valid_ids(data.get("defeated"),4,4) or not valid_ids(data.get("gathered"),8,8):return false
+		data.gear.append_array([0,0,0,0])
+		data.owned=data.party.duplicate()
+		data.talents=[0,0,0,0,0,0,0,0,0,0]
+		data.vitality=data.talents.duplicate()
+		data.points=(int(data.level)-1)*2
+		data.research=[0,0,0]
+		data.region=0
+		data.sidequests=[0,0,0]
+		data.version=VERSION
+	if data.get("version")!=VERSION:return false
+	for key in ["gold","wood","stone","xp","points"]:
+		if not valid_int(data.get(key),0,1000000):return false
+	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,5) or not valid_int(data.get("region"),0,2):return false
+	if not data.get("pos") is Array or data.pos.size()!=2:return false
 	for item in data.pos:
-		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or item<0 or item>24: return false
-	for i in data.building_levels:
-		if not typeof(i) in [TYPE_FLOAT,TYPE_INT] or i<1 or i>5 or i!=int(i): return false
-	for i in data.gear:
-		if not typeof(i) in [TYPE_FLOAT,TYPE_INT] or i<0 or i>5 or i!=int(i): return false
-	for key_limit in [["party",6],["defeated",ENEMIES.size()],["gathered",RESOURCES.size()]]:
-		var seen:Array=[]
-		for i in data[key_limit[0]]:
-			if not typeof(i) in [TYPE_FLOAT,TYPE_INT] or i<0 or i>=key_limit[1] or i!=int(i) or seen.has(i): return false
-			seen.append(i)
-	if data.level<1 or data.quest>3: return false
+		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or item<0 or item>24:return false
+	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),3,0,2):return false
+	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()]]:
+		if not valid_ids(data.get(entry[0]),entry[1],entry[2]):return false
+	if data.party.is_empty() or not data.party.all(func(i):return data.owned.has(i)):return false
+	var normalized_defeated:Array=data.defeated.map(func(n):return int(n))
+	var unlocked:int=2 if normalized_defeated.has(7) and normalized_defeated.has(3) else 1 if normalized_defeated.has(3) else 0
+	if data.region>unlocked:return false
 	gold=int(data.gold)
 	wood=int(data.wood)
 	stone=int(data.stone)
 	level=int(data.level)
 	xp=int(data.xp)
 	quest=int(data.quest)
-	building_levels=data.building_levels.map(func(n): return int(n))
-	gear=data.gear.map(func(n): return int(n))
-	party=data.party.map(func(n): return int(n))
-	defeated=data.defeated.map(func(n): return int(n))
-	gathered=data.gathered.map(func(n): return int(n))
+	points=int(data.points)
+	region=int(data.region)
+	building_levels=data.building_levels.map(func(n):return int(n))
+	gear=data.gear.map(func(n):return int(n))
+	talents=data.talents.map(func(n):return int(n))
+	vitality=data.vitality.map(func(n):return int(n))
+	research=data.research.map(func(n):return int(n))
+	party=data.party.map(func(n):return int(n))
+	owned=data.owned.map(func(n):return int(n))
+	defeated=data.defeated.map(func(n):return int(n))
+	gathered=data.gathered.map(func(n):return int(n))
+	sidequests=data.sidequests.map(func(n):return int(n))
 	position=point(data.pos)
 	battle=-1
 	heal()

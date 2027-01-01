@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+APK=build/Embervale-debug.apk
+PKG=pl.wojtekadamski.embervale
+mkdir -p screenshots
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard || true
+adb install -r "$APK"
+adb logcat -c
+ACT=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$PKG" | tr -d '\r' | tail -n 1)
+test "${ACT%%/*}" = "$PKG"
+adb shell am start -W -n "$ACT"
+for attempt in $(seq 1 50); do
+  adb logcat -d > screenshots/logcat.txt
+  if grep -q EMBER_BOOT_READY screenshots/logcat.txt; then break; fi
+  sleep 2
+done
+grep -q EMBER_BOOT_READY screenshots/logcat.txt
+# Coordinates for the actual landscape, letterboxed 1280x800 game viewport.
+for attempt in $(seq 1 20); do
+  adb exec-out screencap -p > screenshots/intro.png
+  if python3 -c 'import struct; b=open("screenshots/intro.png","rb").read(24); w,h=struct.unpack(">II",b[16:24]); assert w>h'; then break; fi
+  sleep 1
+done
+read -r X Y < <(python3 - <<'PY'
+import struct
+b=open("screenshots/intro.png","rb").read(24)
+w,h=struct.unpack(">II",b[16:24])
+assert w>h
+s=min(w/1280,h/800)
+print(round((w-1280*s)/2+400*s),round((h-800*s)/2+601*s))
+PY
+)
+for attempt in $(seq 1 5); do
+  adb shell input tap "$X" "$Y"
+  sleep 2
+  adb logcat -d > screenshots/logcat.txt
+  if grep -q EMBER_INTRO_DISMISSED screenshots/logcat.txt; then break; fi
+done
+grep -q EMBER_INTRO_DISMISSED screenshots/logcat.txt
+adb shell pidof "$PKG"
+adb exec-out screencap -p > screenshots/world-android.png
+# Check Godot script failures in the runtime log; test the actual packaged app, not only its editor project.
+if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION.*Godot|Failed to load script' screenshots/logcat.txt; then exit 1; fi
+echo EMBER_ANDROID_PASS

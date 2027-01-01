@@ -28,6 +28,8 @@ jobs:
           godot --headless --editor --import --quit
           godot --headless --script tests/campaign_test.gd | tee /tmp/model.log
           grep -q '0 failed' /tmp/model.log
+          godot --headless --script tests/progression_test.gd | tee /tmp/progression.log
+          grep -q 'EMBER_PROGRESSION: .*0 failed' /tmp/progression.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd | tee /tmp/ui.log
           grep -q EMBER_UI_PASS /tmp/ui.log
       - name: Render actual game
@@ -37,7 +39,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Embervale-preview
-          path: ${{ runner.temp }}/Embervale.png
+          path: ${{ runner.temp }}/Embervale*.png
   android:
     needs: test
     runs-on: ubuntu-latest
@@ -88,3 +90,23 @@ jobs:
         with:
           name: Embervale-debug-APK
           path: build/Embervale-debug.apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch actual APK on Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: bash scripts/smoke-android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Embervale-Android-smoke
+          path: screenshots/
+          if-no-files-found: ignore
