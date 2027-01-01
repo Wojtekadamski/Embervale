@@ -17,7 +17,7 @@ func snap(name:String):
 func run():
 	game=load("res://main.tscn").instantiate();root.add_child(game)
 	await process_frame;await process_frame
-	await tap(400,601)
+	await tap(400,601);await tap(400,601)
 	await tap(834,708);await tap(894,131);await tap(414,320)
 	if game.modal!="hero":fail("hero profile");return
 	await tap(570,131)

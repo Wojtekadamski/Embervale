@@ -58,6 +58,14 @@ jobs:
           grep -q 'EMBER_EXPLORATION: .*0 failed' /tmp/exploration.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/exploration_ui.gd | tee /tmp/exploration-ui.log
           grep -q EMBER_EXPLORATION_UI_PASS /tmp/exploration-ui.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/save_slots_test.gd | tee /tmp/save-slots.log
+          grep -q 'EMBER_SAVE_SLOTS: .*0 failed' /tmp/save-slots.log
+          godot --headless --script tests/narrative_test.gd | tee /tmp/narrative.log
+          grep -q 'EMBER_NARRATIVE: .*0 failed' /tmp/narrative.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/prologue_slots_ui.gd | tee /tmp/prologue-slots-ui.log
+          grep -q EMBER_PROLOGUE_SLOTS_UI_PASS /tmp/prologue-slots-ui.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/narrative_ui.gd | tee /tmp/narrative-ui.log
+          grep -q EMBER_NARRATIVE_UI_PASS /tmp/narrative-ui.log
           godot --headless --script tests/ai_test.gd | tee /tmp/ai.log
           grep -q 'EMBER_AI: .*0 failed' /tmp/ai.log
           godot --headless --script tests/initiative_test.gd | tee /tmp/initiative.log
@@ -94,6 +102,12 @@ jobs:
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Gear.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/gear_variants_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Village.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/settlement_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Exploration.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/exploration_ui.gd
+          XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Prologue.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/prologue_slots_ui.gd
+          XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Narrative.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/narrative_ui.gd
+          test -s "$RUNNER_TEMP/Embervale-prologue-1.png"
+          test -s "$RUNNER_TEMP/Embervale-save-slots.png"
+          test -s "$RUNNER_TEMP/Embervale-act-v-choice.png"
+          test -s "$RUNNER_TEMP/Embervale-faction-reputation.png"
           test -s "$RUNNER_TEMP/Embervale-dungeon-floor-two.png"
           test -s "$RUNNER_TEMP/Embervale-expedition-riddle.png"
           test -s "$RUNNER_TEMP/Embervale-living-settlement.png"
@@ -279,4 +293,4 @@ jobs:
             echo "Release already exists; refusing to overwrite published assets."
             exit 1
           fi
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, six realms, two new post-campaign kingdoms, six lower dungeon floors, rune keys, hidden riddles and encounters, four acts, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, 200x200 worlds, streamed chunks and fog, expanded dungeons, multi-enemy frontier groups, tactical AUTO, attack animations, SPD initiative, four active heroes, settlement formation, fast travel, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --title "Embervale $RELEASE_TAG" --notes "Android alpha: signed APK, SHA-256, six realms, two new post-campaign kingdoms, six lower dungeon floors, rune keys, hidden riddles and encounters, six acts, four new endings, companion quests, faction reputations, illustrated prologue and three independent save slots, eight connected side stories, turn-based arena, four difficulties, hero attributes, quest guidance, 200x200 worlds, streamed chunks and fog, expanded dungeons, multi-enemy frontier groups, tactical AUTO, attack animations, SPD initiative, four active heroes, settlement formation, fast travel, offline save. First install may conflict with old debug APK signatures. Subsequent releases keep the same certificate." build/Embervale.apk build/Embervale.apk.sha256

@@ -3,6 +3,9 @@ const Village=preload("res://scripts/settlement_data.gd")
 const Kit=preload("res://scripts/gear_variants.gd")
 const Classes=preload("res://scripts/class_tree.gd")
 const Campaign=preload("res://scripts/campaign.gd")
+const Prologue=preload("res://scripts/prologue_data.gd")
+const Slots=preload("res://scripts/save_slots.gd")
+const Narrative=preload("res://scripts/narrative_data.gd")
 const Backup=preload("res://scripts/save_backup.gd")
 const Frontier=preload("res://scripts/frontier_data.gd")
 const Brain=preload("res://scripts/tactical_ai.gd")
@@ -20,7 +23,8 @@ const Dungeon=preload("res://scripts/dungeon_data.gd")
 const ITEM_ART:Texture2D=preload("res://assets/loot/items.png")
 const DUN_ENEMY_ART:Texture2D=preload("res://assets/loot/dungeon_enemies.png")
 const DUN_HEIGHTS=[55,43,60,70,42,58,65,68,55,61,64,74]
-const SAVE="user://embervale-v1.json"
+const SAVE="user://embervale-v1.json" # compatibility: historical first slot
+
 const INK=Color("#19161e")
 const GOLD=Color("#daba79")
 const PAPER=Color("#e4dbc9")
@@ -53,6 +57,17 @@ var font:Font=ThemeDB.fallback_font
 var hero_font:Font=ThemeDB.fallback_font
 var flash:float=0.0
 var first_open:bool=true
+var saves=Slots.new()
+var slot_blocked:bool=false
+var slot_message:String=""
+var slot_infos:Array=[]
+var prologue_scene:int=0
+var prologue_elapsed:float=0.0
+var prologue_paused:bool=false
+var prologue_replay:bool=false
+var companion_page:int=0
+var selected_companion:int=0
+
 var update_checker:Node
 var update_status:String=""
 var update_url:String=""
@@ -123,9 +138,14 @@ func _ready():
 	update_checker.completed.connect(func(message:String,url:String):
 		update_status=message
 		update_url=url)
-	if FileAccess.file_exists(SAVE):
-		var parsed=JSON.parse_string(FileAccess.get_file_as_string(SAVE))
-		if parsed is Dictionary and state.restore(parsed): first_open=false
+	var opened:Dictionary=saves.open_active()
+	if opened.status in ["ready","new"] and opened.state!=null:
+		state=opened.state
+		first_open=opened.status=="new"
+	else:
+		slot_blocked=true
+		first_open=false
+		slot_message="Nie można odczytać tego zapisu. Nie zostanie nadpisany. Wybierz inny slot."
 	camera=state.position
 	target=state.position
 	if state.dungeon>=0:setup_dungeon()
@@ -134,7 +154,8 @@ func _ready():
 		world_nav=world_collision_grid(nav_realm)
 		nav_village_mask=village_mask()
 	state.reveal_world()
-	if first_open: modal="intro"
+	if slot_blocked:refresh_slots();modal="slots"
+	elif first_open:start_prologue(false)
 	print("EMBER_BOOT_READY")
 	queue_redraw()
 
@@ -158,14 +179,92 @@ func choose_backup_file(writing:bool):
 	add_child(backup_dialog)
 	backup_dialog.popup_centered_ratio(.8)
 
-func save_game():
-	if state.battle>=0: return
-	var f=FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
-	if f==null: return
-	f.store_string(JSON.stringify(state.snapshot()))
-	f.close()
-	var err=DirAccess.rename_absolute(SAVE+".tmp",SAVE)
-	if err!=OK: push_warning("Nie udało się zapisać gry: %d"%err)
+func save_game()->bool:
+	if state.battle>=0 or first_open or slot_blocked:return false
+	if not saves.save_active(state):
+		push_warning("Nie udało się zapisać aktywnego slotu.")
+		return false
+	return true
+
+func reset_session(candidate):
+	state=candidate
+	backup_candidate=null
+	approaching_npc=false;approaching_gate=-1;approaching_villager=-1
+	approaching_discovery=-1;approaching_frontier=-1
+	selected_discovery=-1;selected_frontier=-1;selected_gate=0
+	selected_hero=state.party[0];selected_reserve=-1;selected_active_slot=-1
+	roster_page=0;inventory_page=0;recipe_page=0;selected_item_id=-1
+	dungeon_nav=null;dungeon_path.clear();world_nav=null;nav_realm=-1
+	pending_rune=-1;pending_stair=false
+	arena_anim={};arena_id=-1;selected_fighter=-1
+	target=state.position;center_camera();chunk_cache.clear();chunk_realm=-1
+	if state.dungeon>=0:setup_dungeon()
+	else:ensure_world_nav()
+	state.reveal_world()
+	save_timer=0
+	slot_blocked=false
+
+func refresh_slots():
+	slot_infos=[]
+	for i in 3:slot_infos.append(saves.slot_info(i))
+
+func open_slot(i:int):
+	if i<0 or i>=3 or i==saves.active_slot:return
+	var opened:Dictionary=saves.switch_to(i,null if first_open or slot_blocked else state)
+	if not opened.status in ["ready","new"] or opened.state==null:
+		slot_message="Nie można otworzyć tego slotu. Bieżący zapis pozostaje nienaruszony."
+		refresh_slots()
+		return
+	reset_session(opened.state)
+	print("EMBER_SAVE_SLOT_"+str(saves.active_slot+1))
+	first_open=opened.status=="new"
+	if first_open:start_prologue(false)
+	else:modal=""
+
+func start_prologue(replay:bool):
+	prologue_scene=0;prologue_elapsed=0;prologue_paused=false;prologue_replay=replay
+	modal="prologue"
+	print("EMBER_PROLOGUE_SCENE_1")
+
+func finish_prologue():
+	modal="help" if prologue_replay else "intro"
+	prologue_paused=false
+	print("EMBER_PROLOGUE_FINISHED")
+
+func prologue_step(delta:int):
+	var n:int=prologue_scene+delta
+	if n>=Prologue.SCENES.size():
+		finish_prologue();return
+	prologue_scene=maxi(0,n);prologue_elapsed=0
+	print("EMBER_PROLOGUE_SCENE_"+str(prologue_scene+1))
+
+func draw_prologue():
+	buttons=[]
+	draw_rect(Rect2(0,0,1280,800),Color("#15121c"))
+	var slide:Dictionary=Prologue.SCENES[prologue_scene]
+	var tex:Texture2D=Prologue.ART[prologue_scene]
+	var progress:float=clampf(prologue_elapsed/float(slide.duration),0,1)
+	var size:Vector2=tex.get_size()
+	var zoom:float=1.02+progress*.10
+	var crop:Vector2=size/zoom
+	var offset:Vector2=(size-crop)*Vector2(.20+progress*.55,.40)
+	draw_texture_rect_region(tex,Rect2(0,0,1280,720),Rect2(offset,crop))
+	for j in 32:
+		draw_rect(Rect2(0,385+j*8,1280,9),Color(.035,.025,.055,float(j)/32*.96))
+	draw_rect(Rect2(0,641,1280,159),Color("#15121c"))
+	var fade:float=clampf(prologue_elapsed/.6,0,1)
+	draw_rect(Rect2(0,0,1280,470),Color(0,0,0,(1-fade)*.35))
+	heading_center(slide.title,Rect2(100,456,1080,52),29,GOLD)
+	wrapped(slide.text,Vector2(132,528),1016,21,PAPER,28)
+	button("prologue_skip",Rect2(234,575,330,66),"Pomiń prolog",true)
+	button("prologue_prev",Rect2(582,575,168,66),"Wstecz",prologue_scene>0)
+	button("prologue_next",Rect2(765,575,268,66),"Zakończ prolog" if prologue_scene==Prologue.SCENES.size()-1 else "Dalej",true,true)
+	button("prologue_pause",Rect2(1045,575,177,66),"Wznów" if prologue_paused else "Pauza",true)
+	centered("PROLOG  •  "+str(prologue_scene+1)+" / "+str(Prologue.SCENES.size()),Rect2(0,658,1280,32),17,GOLD)
+	for i in Prologue.SCENES.size():
+		var bar=Rect2(260+i*193,703,180,7)
+		draw_rect(bar,Color("#4b3b41"))
+		draw_rect(Rect2(bar.position,Vector2(bar.size.x*(1 if i<prologue_scene else progress if i==prologue_scene else 0),7)),GOLD)
 
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_PAUSED or what==NOTIFICATION_WM_CLOSE_REQUEST:
@@ -177,6 +276,15 @@ func tell(s:String):
 
 func _process(dt):
 	clock+=dt
+	if modal=="prologue":
+		if not prologue_paused:
+			prologue_elapsed+=dt
+			if prologue_elapsed>=float(Prologue.SCENES[prologue_scene].duration):prologue_step(1)
+		queue_redraw()
+		return
+	if first_open or modal=="slots":
+		queue_redraw()
+		return
 	toast_time=maxf(0,toast_time-dt)
 	flash=maxf(0,flash-dt)
 	if not arena_anim.is_empty():
@@ -360,12 +468,12 @@ func move_world(dt:float):
 		world_path.clear();world_path_goal=Vector2(-1,-1)
 
 func frontier_group_visible(i:int)->bool:
-	var tracked:Dictionary=state.task_target(state.tracked_task)
+	var tracked:Dictionary=state.active_target()
 	return Frontier.local(i)!=3 or state.position.distance_to(Campaign.point(Frontier.group(i).pos))<=4.5 or (not tracked.done and tracked.kind=="frontier_enemy" and tracked.id==i)
 
 func frontier_site_visible(i:int)->bool:
 	var d:Dictionary=Frontier.site(i)
-	var tracked:Dictionary=state.task_target(state.tracked_task)
+	var tracked:Dictionary=state.active_target()
 	return not d.hidden or state.frontier_sites.has(i) or state.position.distance_to(Campaign.point(d.pos))<=6 or (not tracked.done and tracked.kind=="frontier_site" and tracked.id==i)
 
 func navigate_frontier(i:int):
@@ -821,18 +929,19 @@ func effect(p:Vector2,enemy_id:int):
 		draw_arc(q,23+(1-f)*22,0,TAU,32,Color(tint,f*.7),2,true)
 
 func guide_task(i:int):
-	approaching_frontier=-1
 	if state.dungeon>=0 or state.battle>=0:return
 	var t:Dictionary=state.task_target(i)
 	if t.done:return
+	state.task_pin(i)
+	guide_target(t)
+
+func guide_target(t:Dictionary):
+	if state.dungeon>=0 or state.battle>=0 or t.done:return
 	if t.region!=state.region:
 		if not state.travel(t.region):return
 		center_camera()
-	state.task_pin(i)
-	approaching_npc=false
-	approaching_discovery=-1
-	approaching_gate=-1
-	approaching_villager=-1
+	approaching_frontier=-1
+	approaching_npc=false;approaching_discovery=-1;approaching_gate=-1;approaching_villager=-1
 	modal=""
 	target=t.pos
 	if t.kind=="npc":approaching_npc=true
@@ -843,7 +952,7 @@ func guide_task(i:int):
 
 func draw_task_marker():
 	if state.dungeon>=0 or state.battle>=0:return
-	var t:Dictionary=state.task_target(state.tracked_task)
+	var t:Dictionary=state.active_target()
 	if t.done or t.region!=state.region:return
 	var p:Vector2=iso(t.pos)
 	var clamped:Vector2=p.clamp(Vector2(387,145),Vector2(1080,620))
@@ -1144,6 +1253,8 @@ func finish_battle_animation():
 
 func _draw():
 	buttons=[]
+	if modal=="prologue":
+		draw_prologue();return
 	if state.battle>=0 or not arena_anim.is_empty():
 		draw_arena()
 		return
@@ -1521,7 +1632,7 @@ func draw_hud():
 	box(quest_rect,Color("#352b2d"),Color("#a48a61"),22)
 	icon(8,Vector2(52,142),1.0)
 	heading("LOCH  "+str(state.dungeon_defeated.filter(func(n):return Dungeon.enemy_dungeon(n)==state.dungeon).size())+"/"+str(Dungeon.enemy_ids(state.dungeon).size()) if state.dungeon>=0 else "WYPRAWA" if state.region>=4 else "AKT  "+str(state.region+1)+"/4",Vector2(83,138),17,GOLD)
-	var pinned:Dictionary=state.task_target(state.tracked_task)
+	var pinned:Dictionary=state.active_target()
 	var objective:String=pinned.goal
 	if not pinned.done and pinned.region!=state.region:objective="Cel: "+Campaign.REGIONS[pinned.region].name
 	if state.dungeon>=0:objective="Loch ukończony!" if state.dungeon_cleared(state.dungeon) else "Pokonaj strażników i bossa."
@@ -1553,7 +1664,7 @@ func draw_hud():
 			if map_visible(Campaign.point(Frontier.cache(i).pos)) and not state.frontier_caches.has(i):draw_circle(map_point(Campaign.point(Frontier.cache(i).pos),center),1.6,Color("#e0c782"))
 		if map_visible(Campaign.NPC_POS):draw_circle(map_point(Campaign.NPC_POS,center),3.0,Color("#e9d291"))
 		if state.region<Dungeon.MAPS.size() and map_visible(Campaign.point(Dungeon.MAPS[state.region].entry)):shape(map_point(Campaign.point(Dungeon.MAPS[state.region].entry),center),Vector2(5,5),Color("#9a7ce8"))
-		var track:Dictionary=state.task_target(state.tracked_task)
+		var track:Dictionary=state.active_target()
 		if not track.done and track.region==state.region:
 			draw_arc(map_point(track.pos,center),7,0,TAU,24,Color("#fff6a2"),2,true)
 		draw_circle(map_point(state.position,center),4.5,Color("#b4ecd1"))
@@ -1632,8 +1743,24 @@ func draw_modal():
 	buttons=[]
 	draw_rect(Rect2(0,0,1280,800),Color(0.025,0.06,0.08,0.77))
 	box(Rect2(180,95,920,610),Color("#27232d"),Color("#bbac76"),34)
-	button("close",Rect2(990,110,90,44),"Zamknij")
+	if not slot_blocked:button("close",Rect2(990,110,90,44),"Zamknij")
 	match modal:
+		"slots":
+			heading("Wybierz zapis gry",Vector2(234,167),29,GOLD)
+			heading_center("3 niezależne kampanie • aktualny slot: "+str(saves.active_slot+1),Rect2(214,176,850,42),18,GOLD)
+			for i in 3:
+				var info:Dictionary=slot_infos[i] if slot_infos.size()==3 else {"status":"corrupt"}
+				var y:float=227+i*115
+				var active:bool=i==saves.active_slot and not slot_blocked
+				box(Rect2(214,y,852,103),Color("#302a34"),GOLD if active else Color("#887566"),14)
+				heading("Slot "+str(i+1)+(" • aktywny" if active else ""),Vector2(231,y+28),21,GOLD)
+				var label:String="Pusty — rozpocznij od prologu" if info.status=="empty" else "Nieprawidłowy zapis • chroniony przed nadpisaniem" if info.status=="corrupt" else "Poziom "+str(info.level)+" • "+Campaign.REGIONS[int(info.region)].name
+				txt(label,Vector2(231,y+62),17)
+				if info.status=="ready" and int(info.dungeon)>=0:txt("Loch: "+Dungeon.MAPS[int(info.dungeon)].name,Vector2(231,y+88),14)
+				button("slot_open:"+str(i),Rect2(832,y+23,215,59),"Aktywny" if active else "Nowa gra" if info.status=="empty" else "Wczytaj" if info.status=="ready" else "Niedostępny",not active and info.status!="corrupt" and i!=saves.active_slot,true)
+			wrapped(slot_message if not slot_message.is_empty() else "Przy przełączeniu zapisuję poprzednią kampanię. Egzemplarze nigdy nie są automatycznie nadpisywane.",Vector2(231,596),825,16,GOLD,22)
+			button("slot_save",Rect2(214,640,390,42),"Zapisz aktywny",not slot_blocked and not first_open,true)
+			button("backup",Rect2(620,640,440,42),"Kopia aktywnego zapisu",not slot_blocked and not first_open)
 		"intro":
 			heading("Witaj w Embervale",Vector2(234,167),31,GOLD)
 			txt("Ostatnia iskra",Vector2(234,224),25)
@@ -1716,7 +1843,8 @@ func draw_modal():
 			txt(Skills.SKILLS[i].desc,Vector2(230,683),15,GOLD)
 			txt("Punkty talentów: "+str(state.points),Vector2(478,245),22,GOLD)
 			var master:String=state.specialization(i)
-			centered(master if not master.is_empty() else "Drzewko • "+str(state.tree_rank(i,0)+state.tree_rank(i,1))+"/5 węzłów",Rect2(220,576,220,32),15,GOLD)
+			centered(master if not master.is_empty() else "Drzewko • "+str(state.tree_rank(i,0)+state.tree_rank(i,1))+"/5 węzłów",Rect2(220,568,220,32),15,GOLD)
+			button("companion_detail:"+str(i),Rect2(214,626,235,42),"Historia bohatera",true,true)
 			box(Rect2(477,262,591,103),Color("#2f2933"),Color("#9d8769"),10)
 			txt(h.talent+"  "+str(state.talents[i])+"/3",Vector2(493,291),22,GOLD)
 			txt(h.passive,Vector2(493,320),17)
@@ -2280,6 +2408,9 @@ func draw_modal():
 		"frontier_site":
 			var d:Dictionary=Frontier.site(selected_frontier)
 			heading(d.name,Vector2(214,157),26,GOLD)
+			for j in Narrative.FACTIONS.size():
+				var faction:Dictionary=Narrative.FACTIONS[j]
+				if selected_frontier==Frontier.ids(faction.region)[faction.site_local]:button("factions",Rect2(766,110,208,44),"Skarbiec frakcji",true,true)
 			frame_arch(Rect2(214,207,265,366),Color("#28232e"),Color("#a48a61"))
 			art(MARSH if state.region==3 else LANDMARK_ART,d.art,Vector2(347,490),2.65)
 			heading_center("Obóz" if d.camp else "Odkrycie pogranicza",Rect2(230,511,234,35),19,GOLD)
@@ -2307,6 +2438,7 @@ func draw_modal():
 			if d.camp:wrapped("Po odkryciu ten obóz umożliwia szybką podróż z mapy krainy i odpoczynek.",Vector2(518,605),520,16)
 		"expedition":
 			heading("Wyprawa • "+Campaign.REGIONS[state.region].name,Vector2(214,157),26,GOLD)
+			button("late_story",Rect2(602,110,198,44),"Akt "+("V" if state.region==4 else "VI"),true,true)
 			button("tasks",Rect2(810,110,164,44),"Lista zadań",true,true)
 			wrapped(Campaign.REGIONS[state.region].subtitle,Vector2(230,216),800,22,GOLD)
 			wrapped("Po upadku Korony na wschodzie otworzyły się dawne trakty. "+Campaign.REGIONS[state.region].npc+" prosi, by odczytać znaki dawnego zakonu i zbadać podziemia.",Vector2(230,268),790,22)
@@ -2317,15 +2449,119 @@ func draw_modal():
 				button("guide:"+str(i),Rect2(827,362+(i-1)*90,220,56),"Ukończono" if t.done else "Idź do celu",not t.done,true)
 			button("atlas",Rect2(214,635,400,48),"Mapa krainy",true,true)
 			button("map",Rect2(645,635,418,48),"Mapa świata",true,true)
+		"late_story":
+			if state.region<4:return
+			var idx:int=state.region-4
+			var act:Dictionary=Narrative.ACTS[idx]
+			heading(act.name,Vector2(214,157),28,GOLD)
+			button("journal",Rect2(812,110,162,44),"Kronika")
+			frame_arch(Rect2(214,205,192,365),Color("#28232e"),Color("#a48a61"))
+			npc_art(Vector2(313,490),state.region)
+			heading_center(Campaign.REGIONS[state.region].npc,Rect2(224,512,174,44),16,GOLD)
+			var near:bool=state.near_story_npc()
+			if state.late_act_choices[idx]<0:
+				wrapped(" ".join(act.intro),Vector2(424,218),635,17,PAPER,22)
+				for k in 2:
+					var pick:Dictionary=act.choices[k]
+					var y:float=333+k*165
+					box(Rect2(418,y,648,154),Color("#302a34"),Color("#8c785f"),14)
+					txt(pick.label,Vector2(434,y+29),21,GOLD)
+					wrapped(pick.goal,Vector2(434,y+54),620,16,PAPER,20)
+					wrapped(pick.consequence,Vector2(434,y+95),620,15,Color("#a5c9b5"),18)
+					button("late_choice:"+str(k),Rect2(433,y+112,617,35),"Wybierz" if state.can_choose_late_act(k) else "Podejdź do NPC" if not near else "Dokończ poprzedni akt",state.can_choose_late_act(k),true)
+				if not near:button("npc",Rect2(214,586,192,66),"Idź do NPC",true,true)
+				elif idx==1 and state.late_act_claimed[0]==0:button("guide:1",Rect2(214,586,192,66),"Idź do Aktu V",true,true)
+			else:
+				var chosen:Dictionary=act.choices[state.late_act_choices[idx]]
+				heading(chosen.label,Vector2(424,225),24,GOLD)
+				wrapped(chosen.goal,Vector2(424,265),635,20,PAPER,26)
+				wrapped(chosen.consequence,Vector2(424,337),635,18,Color("#a5c9b5"),23)
+				var completed:bool=state.late_act_claimed[idx]>0
+				var ready:bool=state.late_act_ready(state.region)
+				var t:Dictionary=state.late_act_target(state.region)
+				wrapped(t.goal,Vector2(424,413),635,20,GOLD,25)
+				button("guide:1",Rect2(424,476,310,55),"Idź do celu",not t.done,true)
+				button("late_claim",Rect2(747,476,315,55),"Ukończono" if completed else "Odbierz nagrodę",state.can_claim_late_act(),true)
+				var reward:Array=chosen.reward
+				txt("Nagroda: %d zł • %d dr • %d kam • %d EXP • %d pkt"%reward,Vector2(424,571),17,GOLD)
+				if not state.late_ending().is_empty():wrapped("Zakończenie: "+state.late_ending(),Vector2(424,615),635,20,GOLD)
+		"factions":
+			heading("Frakcje i reputacja",Vector2(214,157),29,GOLD)
+			button("tasks",Rect2(812,110,162,44),"Dziennik")
+			txt("Wybory w aktach i historiach bohaterów budują zaufanie. Rabat handlowy: "+str(state.faction_discount())+" zł.",Vector2(214,194),17)
+			for i in Narrative.FACTIONS.size():
+				var faction:Dictionary=Narrative.FACTIONS[i]
+				var y:float=221+i*224
+				var rep:int=state.faction_reputation(i)
+				var done:bool=state.faction_reward_claimed[i]>0
+				box(Rect2(214,y,852,211),Color("#302a34"),Color("#a48a61"),15)
+				heading(faction.name,Vector2(230,y+31),24,GOLD)
+				txt("Reputacja: "+str(rep)+" / "+str(faction.threshold)+" wymagane",Vector2(230,y+62),18)
+				draw_rect(Rect2(230,y+72,380,7),Color("#55424a"))
+				draw_rect(Rect2(230,y+72,380*clampf(float(rep)/faction.threshold,0,1),7),Color("#8fc6a1"))
+				wrapped(faction.desc,Vector2(230,y+106),806,17,PAPER,22)
+				txt(faction.vault+" • "+("Odebrano" if done else "Dostępny" if state.faction_accessible(i) else "Zablokowany"),Vector2(230,y+163),16,GOLD)
+				button("faction_guide:"+str(i),Rect2(619,y+150,204,44),"Idź do skarbca",not done and state.faction_accessible(i),true)
+				button("faction_claim:"+str(i),Rect2(833,y+150,215,44),"Odebrano" if done else "Odbierz",not done and state.can_claim_faction(i),true)
+		"companions":
+			heading("Historie bohaterów",Vector2(214,157),28,GOLD)
+			button("tasks",Rect2(812,110,162,44),"Dziennik")
+			txt("Wybór jest trwały. Rozpoczynaj i kończ historie z rekrutowanym bohaterem w osadzie.",Vector2(214,194),17)
+			button("companion_prev",Rect2(810,205,118,36),"Wstecz",companion_page>0)
+			button("companion_next",Rect2(940,205,128,36),"Dalej",companion_page==0)
+			for j in 6:
+				var i:int=companion_page*6+j
+				if i>=Narrative.COMPANIONS.size():break
+				var d:Dictionary=Narrative.COMPANIONS[i]
+				var x:float=214+j%2*432;var y:float=252+floori(j/2.0)*143
+				var unlocked:bool=state.companion_unlocked(i)
+				box(Rect2(x,y,420,134),Color("#302a34"),Color("#a48a61"),14)
+				unit(Vector2(x+46,y+85),i,0,false,.85)
+				txt(d.title,Vector2(x+82,y+32),19,GOLD)
+				var status:String="Ukończono" if state.companion_claimed[i]>0 else "W trakcie" if state.companion_choices[i]>=0 else "Dostępna" if unlocked else "Wymaga rekrutacji • poziom %d"%d.level
+				txt(status,Vector2(x+82,y+62),16)
+				button("companion_detail:"+str(i),Rect2(x+14,y+88,392,38),"Otwórz historię",true,true)
+		"companion_detail":
+			var i:int=selected_companion
+			var d:Dictionary=Narrative.COMPANIONS[i]
+			heading(d.title,Vector2(214,157),27,GOLD)
+			button("companions",Rect2(792,110,182,44),"Historie")
+			frame_arch(Rect2(214,207,190,365),Color("#28232e"),Color("#a48a61"))
+			unit(Vector2(310,461),i,0,false,2.1)
+			heading_center(Campaign.HEROES[i].name,Rect2(222,511,174,45),20,GOLD)
+			wrapped(d.intro,Vector2(424,224),631,19,PAPER,25)
+			var chosen:int=state.companion_choices[i]
+			if chosen<0:
+				for k in 2:
+					var pick:Dictionary=d.choices[k]
+					var y:float=324+k*165
+					box(Rect2(418,y,648,154),Color("#302a34"),Color("#8c785f"),14)
+					txt(pick.label,Vector2(434,y+29),21,GOLD)
+					wrapped(pick.goal,Vector2(434,y+57),620,17,PAPER,21)
+					wrapped(pick.consequence,Vector2(434,y+95),620,16,Color("#a5c9b5"),20)
+					button("companion_choice:"+str(k),Rect2(433,y+112,617,35),"Wybierz wątek",state.can_choose_companion(i,k),true)
+				wrapped("Wymaga rekrutacji, poziomu %d i obecności w osadzie."%d.level,Vector2(214,607),190,15,GOLD,21)
+				if not state.at_settlement():button("home",Rect2(214,652,190,35),"Wróć do osady",state.dungeon<0,true)
+			else:
+				var pick:Dictionary=d.choices[chosen]
+				heading(pick.label,Vector2(424,331),23,GOLD)
+				wrapped(pick.goal,Vector2(424,365),630,19)
+				wrapped(pick.consequence,Vector2(424,421),630,18,Color("#a5c9b5"),24)
+				var t:Dictionary=state.companion_target(i)
+				wrapped(t.goal,Vector2(424,490),630,17,GOLD,21)
+				button("companion_guide:"+str(i),Rect2(424,547,312,58),"Prowadź do celu",not t.done,true)
+				button("companion_claim:"+str(i),Rect2(747,547,315,58),"Ukończono" if state.companion_claimed[i]>0 else "Odbierz w osadzie",state.can_claim_companion(i),true)
+				txt("Nagroda: %d zł • %d dr • %d kam • %d EXP • %d pkt"%pick.reward,Vector2(424,647),16,GOLD)
 		"journal","npc":
 			var r:Dictionary=Campaign.REGIONS[state.region]
 			heading("Kronika • "+r.name,Vector2(214,157),26,GOLD)
 			button("tasks",Rect2(810,110,164,44),"Lista zadań",true,true)
+			button("factions",Rect2(650,110,150,44),"Frakcje",true,true)
 			box(Rect2(213,200,850,122),Color("#302a34"),Color("#a88d62"),10)
 			txt("Główna historia",Vector2(232,230),20,GOLD)
 			var story=["Elara potrzebuje materiałów na odbudowę domów.","Ślady wilka prowadzą w głąb doliny.","Strażnik Otchłani blokuje drogę na północ.","Król Zimy więzi posłańców z przełęczy.","Nyra odkryła źródło klątwy w popielnych ruinach.","Nyra wie, jak odnaleźć zatopione królestwo.","Ostatnia bitwa dobiegła końca. Wróć do Selene."]
 			txt(story[state.quest],Vector2(232,266),19)
-			txt("Ukończono: "+str(state.quest)+"/6 etapów",Vector2(232,297),17)
+			txt("Ukończono: "+str(state.quest+state.late_act_claimed.count(1))+"/8 etapów",Vector2(232,297),17)
 			box(Rect2(213,342,850,239),Color("#302a34"),Color("#a88d62"),10)
 			npc_art(Vector2(272,467),state.region)
 			txt(r.npc+" • "+r.task,Vector2(340,383),23,GOLD)
@@ -2340,16 +2576,19 @@ func draw_modal():
 				button("npc",Rect2(340,505,485,55),"Idź do NPC",state.battle<0,true)
 			button("story",Rect2(213,592,420,48),"Fabuła • "+Story.ACTS[state.region].name,true,true)
 			button("tales",Rect2(645,592,418,48),"Opowieści krainy • %d/2"%([state.tale_choices[state.region*2],state.tale_choices[state.region*2+1]].filter(func(n):return n>=0).size()),true,true)
-			txt("Fioletowe punkty na minimapie to odkrycia: dotknij ruin lub obozu.",Vector2(234,667),16,Color("#c8b3ed"))
+			button("companions",Rect2(214,648,420,39),"Historie bohaterów",true,true)
+			button("factions",Rect2(645,648,418,39),"Frakcje i reputacja",true)
 		"tasks":
 			heading("Dziennik zadań",Vector2(214,157),28,GOLD)
+			button("companions",Rect2(425,110,220,44),"Historie bohaterów",true,true)
+			button("factions",Rect2(657,110,175,44),"Frakcje",true)
 			button("journal",Rect2(842,110,132,44),"Kronika")
 			txt("Wybierz śledzenie. Kolejny cel zmienia się wraz z postępem.",Vector2(214,193),17)
-			var titles:Array=["Główna kampania • "+str(state.quest)+"/6","Wyprawa • "+Campaign.REGIONS[state.region].task,"Elita krainy","Sekret krainy","Eksploracja pogranicza"] if state.region>=4 else ["Główna kampania • "+str(state.quest)+"/6","Akt • "+Story.ACTS[state.region].name,"Zadanie poboczne • "+Campaign.REGIONS[state.region].task,"Opowieści krainy","Eksploracja pogranicza"]
+			var titles:Array=["Główna kampania • "+str(state.quest+state.late_act_claimed.count(1))+"/8","Wyprawa • "+Campaign.REGIONS[state.region].task,"Elita krainy","Sekret krainy","Eksploracja pogranicza"] if state.region>=4 else ["Główna kampania • "+str(state.quest+state.late_act_claimed.count(1))+"/8","Akt • "+Story.ACTS[state.region].name,"Zadanie poboczne • "+Campaign.REGIONS[state.region].task,"Opowieści krainy","Eksploracja pogranicza"]
 			for i in 5:
 				var t:Dictionary=state.task_target(i)
 				var y:float=210+i*94
-				box(Rect2(213,y,855,88),Color("#322933"),GOLD if state.tracked_task==i else Color("#887566"),14)
+				box(Rect2(213,y,855,88),Color("#322933"),GOLD if state.tracked_task==i and state.tracked_companion<0 and state.tracked_faction<0 else Color("#887566"),14)
 				txt(titles[i],Vector2(229,y+28),20,GOLD)
 				wrapped(t.goal,Vector2(229,y+51),570,15)
 				if not t.done:txt(Campaign.REGIONS[t.region].name,Vector2(229,y+75),13)
@@ -2459,7 +2698,7 @@ func draw_modal():
 				button("tale",Rect2(518,572,524,64),"Opowieść • "+("ukończona" if state.tale_choices[tale]>=0 else "podejmij decyzję" if state.tale_unlocked(tale) else "poznaj warunek"),state.discovered.has(selected_discovery),true)
 			else:txt("Odkrycia są jednorazowe i zapisują się w kronice.",Vector2(518,602),16,Color("#c2b49d"))
 		"backup":
-			heading("Kopia zapisu gry",Vector2(234,167),27,GOLD)
+			heading("Kopia zapisu • slot "+str(saves.active_slot+1),Vector2(234,167),27,GOLD)
 			txt("Wyeksportuj zapis do wybranego pliku JSON poza pamięcią aplikacji.",Vector2(234,235),19)
 			txt("Przywracanie pliku wymaga potwierdzenia. Przed zmianą zachowaj kopię.",Vector2(234,275),18)
 			button("backup_export",Rect2(234,326,390,69),"Eksportuj zapis",state.battle<0,true)
@@ -2467,6 +2706,7 @@ func draw_modal():
 			txt(backup_status,Vector2(234,454),18,GOLD)
 			if backup_candidate!=null:button("backup_confirm",Rect2(234,490,798,65),"Potwierdź zastąpienie bieżącego zapisu",state.battle<0,true)
 			button("help",Rect2(234,588,285,62),"Wróć do pomocy")
+			button("slots",Rect2(535,588,285,62),"Sloty zapisu")
 		"battle_result":
 			heading_center("Zakończenie starcia",Rect2(235,151,810,58),33,GOLD)
 			wrapped(state.result,Vector2(240,270),790,24,GOLD,38)
@@ -2488,10 +2728,12 @@ func draw_modal():
 				button("difficulty:"+str(i),Rect2(837,y+20,211,61),"Wybrany" if state.difficulty==i else "Wybierz",state.difficulty!=i,true)
 		"help":
 			heading("Jak grać",Vector2(234,167),29,GOLD)
+			button("slots",Rect2(842,110,132,44),"Zapisy")
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 2.1.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel i atak; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 2.2.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+			button("prologue_replay",Rect2(234,535,300,42),"Obejrzyj prolog")
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -2503,8 +2745,6 @@ func draw_modal():
 			elif not update_url.is_empty():
 				button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)
 			txt(update_status,Vector2(234,674),15,GOLD)
-			if not update_url.is_empty() and not update_checker.downloading:
-				button("open_update",Rect2(842,110,132,44),"GitHub")
 
 func _input(event):
 	var p:Vector2
@@ -2515,6 +2755,9 @@ func _input(event):
 		if not event.pressed or event.button_index!=MOUSE_BUTTON_LEFT:return
 		p=event.position
 	elif event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		if slot_blocked:return
+		if modal=="prologue":finish_prologue();return
+		if modal=="intro":action("close");return
 		if state.battle<0 and arena_anim.is_empty():modal="" if modal!="" else "help"
 		return
 	else: return
@@ -2580,7 +2823,20 @@ func action(id:String):
 	if id in ["npc","home","guide","map","tasks"] or id.begins_with("poi:") or id.begins_with("villager:") or id.begins_with("gate:") or id.begins_with("travel:"):
 		approaching_frontier=-1
 	match id:
+		"prologue_skip":finish_prologue()
+		"prologue_prev":prologue_step(-1)
+		"prologue_next":prologue_step(1)
+		"prologue_pause":prologue_paused=not prologue_paused
+		"prologue_replay":start_prologue(true)
+		"slots":
+			slot_message=""
+			refresh_slots()
+			modal="slots"
+		"slot_save":
+			slot_message="Zapisano slot "+str(saves.active_slot+1)+"." if save_game() else "Nie udało się zapisać."
+			refresh_slots()
 		"close":
+			if slot_blocked:return
 			if modal=="intro":print("EMBER_INTRO_DISMISSED")
 			modal=""
 			first_open=false
@@ -2603,22 +2859,12 @@ func action(id:String):
 			choose_backup_file(false)
 		"backup_confirm":
 			if backup_candidate!=null and state.battle<0:
-				state=backup_candidate
-				backup_candidate=null
-				approaching_npc=false
-				approaching_gate=-1
-				approaching_villager=-1
-				approaching_discovery=-1
-				dungeon_nav=null
-				dungeon_path.clear()
-				if state.dungeon>=0:setup_dungeon()
-				target=state.position
-				camera=state.position
-				world_path.clear()
-				world_path_goal=Vector2(-1,-1)
+				if not saves.replace_active(backup_candidate):
+					backup_status="Nie udało się przywrócić zapisu. Bieżący slot pozostaje nienaruszony."
+					return
+				reset_session(backup_candidate)
 				first_open=false
-				save_game()
-				backup_status="Zapis przywrócony."
+				backup_status="Zapis przywrócony w slocie "+str(saves.active_slot+1)+"."
 		"updates":
 			update_status="Sprawdzanie…"
 			update_url=""
@@ -2702,6 +2948,14 @@ func action(id:String):
 			atlas_sector=-1 if atlas_sector>=0 else clampi(floori(state.position.y/50),0,3)*4+clampi(floori(state.position.x/50),0,3)
 		"journal": modal="expedition" if state.region>=4 else "journal"
 		"tasks":modal="tasks"
+		"late_story":
+			if state.region>=4:modal="late_story"
+		"late_claim":
+			if state.claim_late_act():save_game();tell("Akt ukończony. Reputacja wzrosła.")
+		"factions":modal="factions"
+		"companions":modal="companions"
+		"companion_prev":companion_page=0
+		"companion_next":companion_page=1
 		"tales": modal="tales"
 		"discoveryback":modal="discovery"
 		"tale":
@@ -2837,6 +3091,23 @@ func action(id:String):
 						selected_item_roll=next;modal="item_detail";ok=true
 				"contract":ok=state.contract_interact(i)
 				"actchoice":ok=state.choose_act(i)
+				"late_choice":ok=state.choose_late_act(i)
+				"companion_detail":
+					if i>=0 and i<Narrative.COMPANIONS.size():selected_companion=i;modal="companion_detail"
+					return
+				"companion_choice":ok=state.choose_companion(selected_companion,i)
+				"companion_claim":
+					ok=state.claim_companion(i)
+					if ok:tell("Historia ukończona: trwała premia bohatera.")
+				"companion_guide":
+					if state.pin_companion(i):guide_target(state.companion_target(i))
+					return
+				"faction_guide":
+					if state.pin_faction(i):guide_target(state.faction_target(i))
+					return
+				"faction_claim":
+					ok=state.claim_faction(i)
+					if ok:tell("Nagroda frakcji odebrana.")
 				"difficulty":ok=state.set_difficulty(i)
 				"attribute":ok=state.allocate_attribute(selected_hero,i)
 				"guide":
@@ -2856,6 +3127,9 @@ func action(id:String):
 				"wear":
 					ok=state.equip_item(selected_hero,selected_slot,i)
 				"sell":ok=state.sell_item(i)
+				"slot_open":
+					open_slot(i)
+					return
 				"rune":
 					if state.dungeon<0 or state.dungeon>=Frontier.REALMS or i<0 or i>=3 or state.rune_progress[state.dungeon]>=3:return
 					modal=""

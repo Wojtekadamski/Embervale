@@ -29,7 +29,7 @@ func run():
 	root.add_child(game)
 	await process_frame
 	await process_frame
-	await tap(400,601)
+	await tap(400,601);await tap(400,601)
 	game.state.gold=1000
 	game.state.recruit(3);game.state.recruit(4)
 	await process_frame

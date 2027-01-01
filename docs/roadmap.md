@@ -28,9 +28,10 @@ Cel: rozbudowany RPG dark fantasy na Androida, z osadą jako centrum przygotowa�
 
 ## 2.2 — Fabuła i relacje
 
-- [ ] Kolejne akty z rozgałęzieniami, konsekwencjami decyzji, osobistymi wątkami bohaterów i zadaniami pobocznymi.
-- [ ] Reputacja we frakcjach; zlecenia NPC zależne od podjętych działań, dialogi i alternatywne rozwiązania.
-- [ ] Dziennik z celami i prowadzeniem do kolejnego etapu, bez utraty wcześniej wybranych ścieżek.
+- [x] Kolejne akty z rozgałęzieniami, konsekwencjami decyzji, osobistymi wątkami bohaterów i zadaniami pobocznymi.
+- [x] Reputacja we frakcjach; zlecenia NPC zależne od podjętych działań, dialogi i alternatywne rozwiązania.
+- [x] Dziennik z celami i prowadzeniem do kolejnego etapu, bez utraty wcześniej wybranych ścieżek.
+- [x] Czterokadrowy prolog z pauzą, przewijaniem i pominięciem; trzy niezależne sloty z migracją starego zapisu.
 - Kryterium: każda ścieżka kampanii ukończalna, wybory rzeczywiście wpływają na rozgrywkę, nagrody jednorazowe.
 
 ## 2.3 — Walka i przeciwnicy

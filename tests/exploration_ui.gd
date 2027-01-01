@@ -32,7 +32,7 @@ func run():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame;await process_frame
-	await tap(400,601)
+	await tap(400,601);await tap(400,601)
 	game.set_process(false)
 	game.state.defeated=[3,7,11,15];game.state.quest=6
 	game.state.act_choices=[0,0,0,0];game.state.act_claimed=[1,1,1,1]
@@ -46,6 +46,7 @@ func run():
 	game.ensure_world_nav()
 	await refresh()
 	await snap("copper-wilderness")
+	game.state.late_act_choices[0]=0
 	await tap(160,160)
 	if game.modal!="expedition":fail("expedition journal");return
 	await snap("expedition-journal")

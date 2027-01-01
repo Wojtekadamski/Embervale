@@ -23,7 +23,7 @@ func snap(name:String):
 func run():
 	game=load("res://main.tscn").instantiate();root.add_child(game)
 	await process_frame;await process_frame
-	await tap(400,601)
+	await tap(400,601);await tap(400,601)
 	game.state.gold=1500;game.state.wood=700;game.state.stone=700
 	await tap(997,708);await tap(880,131)
 	if game.modal!="village_hub":fail("open living settlement");return

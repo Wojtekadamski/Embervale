@@ -32,9 +32,11 @@ func run():
 	game.state.initiative_mode=false
 	await process_frame
 	await process_frame
-	if game.modal!="intro":
-		fail("tutorial missing on fresh save")
+	if game.modal!="prologue":
+		fail("prologue missing on fresh save")
 		return
+	await tap(400,601)
+	if game.modal!="intro":fail("tutorial missing after skip");return
 	await tap(400,601)
 	if game.modal!="":
 		fail("touch did not close intro")

@@ -2,6 +2,15 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 2.2.0-alpha — Przysięgi i pamięć
+
+- **Prolog:** cztery oryginalne, animowane kadry pixel art opisujące Koronę, noc zdrady, zatopioną stolicę oraz powrót Aldena, Liory i Miry. Łagodne zbliżenia i stopniowe przejścia, czytelne polskie napisy, pauza/wznowienie, wstecz/dalej i pominięcie. Po prologu pozostaje dotychczasowe wprowadzenie do sterowania. Pomoc → Obejrzyj prolog umożliwia powtórkę bez resetowania kampanii.
+- **Trzy sloty zapisu:** Pomoc → Zapisy. Wybierz pusty slot, by rozpocząć nową kampanię, lub wczytaj istniejącą. Automatyczny zapis i zapis przed przełączeniem, ręczny przycisk Zapisz aktywny; poziom, kraina i loch na karcie. Wcześniejszy plik pozostaje slotem 1, obecny slot pamiętany po restarcie. Wadliwy plik nie zostanie automatycznie nadpisany. Import i eksport dotyczą aktywnego slotu, import wymaga potwierdzenia. Wybór slotu nie kasuje innych kampanii.
+- **Akty V i VI:** Ivar i Lyra prowadzą przez Miedziane Pustkowia i Zaćmienie. Dwie decyzje na akt, różne cele, nagrody i cztery zakończenia nowego rozdziału. Wybór w Akcie V wpływa na pancerz lub atak bossów Aktu VI. Dziennik prowadzi do kolejnych celów i do NPC.
+- **Frakcje:** Kartografowie i Żelazna Warta, reputacja za rzeczywiste zakończenia aktów i historie bohaterów. Rabat do 4 zł, bez dodatniego arbitrażu sprzedaży; trzech punktów reputacji i odkrycia ukrytej lokacji wymaga specjalny skarbiec. Nagrody odbierane raz.
+- **Historie bohaterów:** 10 osobnych wątków, po dwie trwałe decyzje i cel. Rozpoczynanie i odbiór w osadzie po rekrutacji, z wymaganiem poziomu. Decyzja daje rzeczywistą premię do statystyki konkretnego bohatera i reputację po ukończeniu celu. Dziennik ma osobne śledzenie historii i frakcji.
+- Zapis v18 migruje v1–17; dotychczasowe decyzje, zasoby, drużyna, łupy i lochy pozostają. Nowe kampanie są niezależne. Testy obejmują pełne przejścia narracji, wszystkie gałęzie bohaterów, przywracanie i ochronę slotów, ekran prologu i dotykową obsługę; APK sprawdzamy na emulatorze Androida.
+
 ## 2.1.0-alpha — Za horyzontem
 
 - Sześć krain po 200×200 (240 tys. pól), w tym Miedziane Pustkowia i Krainy Zaćmienia. Na Mapie świata wybierz Dalsze krainy. Pustkowia otwierają się po ukończeniu Aktu IV, a Zaćmienie po pokonaniu bossa Świątyni Cierni. Każda nowa kraina ma 98 oddziałów, 98 miejsc odkryć i 98 skrytek; własne sektory, przeszkody, krajobraz i kolory. Renderowanie i pamięć podręczna pozostają lokalne.

@@ -33,38 +33,46 @@ for attempt in $(seq 1 20); do
   if python3 -c 'import struct; b=open("screenshots/intro.png","rb").read(24); w,h=struct.unpack(">II",b[16:24]); assert w>h'; then break; fi
   sleep 1
 done
-read -r X Y < <(python3 - <<'PY'
-import struct
-b=open("screenshots/intro.png","rb").read(24)
-w,h=struct.unpack(">II",b[16:24])
-assert w>h
-s=min(w/1280,h/800)
-print(round((w-1280*s)/2+400*s),round((h-800*s)/2+601*s))
-PY
-)
-for attempt in $(seq 1 5); do
-  adb shell input tap "$X" "$Y"
-  sleep 2
-  adb logcat -d > screenshots/logcat.txt
-  if grep -q EMBER_INTRO_DISMISSED screenshots/logcat.txt; then break; fi
-done
-grep -q EMBER_INTRO_DISMISSED screenshots/logcat.txt
-grep -q EMBER_UPDATER_ANDROID_PASS screenshots/logcat.txt
-adb shell pidof "$PKG"
-sleep 3
-adb exec-out screencap -p > screenshots/world-android.png
-# Prove the new world-map page works through actual Android touch input.
+# Prologue and tutorial are real screen transitions, not a bypass.
 tap_game() {
   read -r tx ty < <(python3 - "$1" "$2" <<'PYCODE'
 import struct,sys
-b=open("screenshots/world-android.png","rb").read(24)
+b=open("screenshots/intro.png","rb").read(24)
 w,h=struct.unpack(">II",b[16:24])
+assert w>h
 s=min(w/1280,h/800)
 print(round((w-1280*s)/2+float(sys.argv[1])*s),round((h-800*s)/2+float(sys.argv[2])*s))
 PYCODE
 )
   adb shell input tap "$tx" "$ty"
 }
+wait_marker() {
+  local marker="$1"
+  for attempt in $(seq 1 15); do
+    sleep 1
+    adb logcat -d > screenshots/logcat.txt
+    if grep -q "$marker" screenshots/logcat.txt; then return; fi
+  done
+  grep -q "$marker" screenshots/logcat.txt
+}
+wait_marker EMBER_PROLOGUE_SCENE_1
+sleep 2
+tap_game 1130 607
+sleep 1
+tap_game 900 607
+wait_marker EMBER_PROLOGUE_SCENE_2
+sleep 2
+adb exec-out screencap -p > screenshots/prologue-android.png
+tap_game 400 601
+wait_marker EMBER_PROLOGUE_FINISHED
+sleep 2
+tap_game 400 601
+wait_marker EMBER_INTRO_DISMISSED
+grep -q EMBER_UPDATER_ANDROID_PASS screenshots/logcat.txt
+adb shell pidof "$PKG"
+sleep 3
+adb exec-out screencap -p > screenshots/world-android.png
+# Prove the new world-map page works through actual Android touch input.
 tap_game 1178 292
 sleep 3
 adb exec-out screencap -p > screenshots/map-android.png
@@ -84,6 +92,38 @@ for attempt in $(seq 1 10); do
   if grep -q EMBER_WORLD_MAP_PAGE_0 screenshots/logcat.txt; then break; fi
 done
 grep -q EMBER_WORLD_MAP_PAGE_0 screenshots/logcat.txt
+# Verify a second slot is created via touch on the actual installed APK, then
+# return to the original slot, preserving each independent save.
+sleep 2
+tap_game 1032 131
+sleep 2
+tap_game 1178 48
+sleep 2
+tap_game 902 131
+sleep 2
+adb exec-out screencap -p > screenshots/save-slots-android.png
+tap_game 940 397
+wait_marker EMBER_SAVE_SLOT_2
+sleep 2
+tap_game 400 601
+sleep 2
+tap_game 400 601
+for attempt in $(seq 1 15); do
+  sleep 1
+  adb logcat -d > screenshots/logcat.txt
+  if [ "$(grep -c EMBER_INTRO_DISMISSED screenshots/logcat.txt || true)" -ge 2 ]; then break; fi
+done
+test "$(grep -c EMBER_INTRO_DISMISSED screenshots/logcat.txt || true)" -ge 2
+sleep 2
+tap_game 1178 48
+sleep 2
+tap_game 902 131
+sleep 2
+tap_game 940 282
+wait_marker EMBER_SAVE_SLOT_1
+adb shell pidof "$PKG"
+sleep 2
+adb exec-out screencap -p > screenshots/resumed-slot-android.png
 # Check Godot script failures in the runtime log; test the actual packaged app, not only its editor project.
 if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION.*Godot|Failed to load script' screenshots/logcat.txt; then exit 1; fi
 echo EMBER_ANDROID_PASS

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 17
+const VERSION = 18
+const Narrative=preload("res://scripts/narrative_data.gd")
 const Village=preload("res://scripts/settlement_data.gd")
 const Kit=preload("res://scripts/gear_variants.gd")
 const Classes=preload("res://scripts/class_tree.gd")
@@ -167,6 +168,184 @@ func resolve_tale(i:int,choice:int)->bool:
 	points+=int(reward[4])
 	if level>before:heal()
 	return true
+
+## New Acts V and VI. All four original act ids/fields remain stable.
+var late_act_choices:Array=[-1,-1]
+var late_act_claimed:Array=[0,0]
+var companion_choices:Array=[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
+var companion_claimed:Array=[0,0,0,0,0,0,0,0,0,0]
+var faction_reward_claimed:Array=[0,0]
+var tracked_companion:int=-1
+var tracked_faction:int=-1
+
+func can_narrative_reward(reward:Array)->bool:
+	if gold>1000000-int(reward[0]) or wood>1000000-int(reward[1]) or stone>1000000-int(reward[2]):return false
+	var projected_xp:int=xp+int(reward[3]);var projected_level:int=level;var projected_points:int=points+int(reward[4])
+	while projected_xp>=projected_level*45:
+		projected_xp-=projected_level*45
+		projected_level+=1
+		projected_points+=2
+	return projected_xp<=1000000 and projected_level<=1000000 and projected_points<=1000000
+
+func grant_narrative_reward(reward:Array):
+	gold+=int(reward[0])
+	wood+=int(reward[1])
+	stone+=int(reward[2])
+	var before:int=level
+	gain_xp(int(reward[3]))
+	points+=int(reward[4])
+	if level>before:heal()
+
+func can_choose_late_act(choice:int)->bool:
+	var i:int=region-4
+	return i>=0 and i<2 and choice>=0 and choice<=1 and near_story_npc() and act_claimed[3]>0 and highest_region()>=region and (i==0 or late_act_claimed[0]>0) and late_act_choices[i]<0
+
+func choose_late_act(choice:int)->bool:
+	if not can_choose_late_act(choice):return false
+	late_act_choices[region-4]=choice
+	return true
+
+func late_act_ready(r:int)->bool:
+	var i:int=r-4
+	if i<0 or i>=2 or late_act_choices[i]<0 or late_act_claimed[i]>0:return false
+	return act_claimed[3]>0 and (i==0 or late_act_claimed[0]>0) and Narrative.objectives_met(self,Narrative.ACTS[i].choices[late_act_choices[i]].objectives)
+
+func can_claim_late_act()->bool:
+	if not near_story_npc() or not late_act_ready(region):return false
+	return can_narrative_reward(Narrative.ACTS[region-4].choices[late_act_choices[region-4]].reward)
+
+func claim_late_act()->bool:
+	if not can_claim_late_act():return false
+	var i:int=region-4
+	var reward:Array=Narrative.ACTS[i].choices[late_act_choices[i]].reward
+	late_act_claimed[i]=1
+	grant_narrative_reward(reward)
+	return true
+
+func late_ending()->String:
+	if late_act_claimed[1]==0:return ""
+	if late_act_choices[1]==0:
+		return "Kronika wolnych szlaków" if late_act_choices[0]==0 else "Kronika żelaznej straży"
+	return "Świt wolnych miast" if late_act_choices[0]==0 else "Ostatnia przysięga gwiazd"
+
+func faction_reputation(i:int)->int:
+	return Narrative.reputation(self,i) if i>=0 and i<Narrative.FACTIONS.size() else 0
+
+func faction_discount()->int:
+	# Bounded rebate even after all companion stories; selling never beats buying.
+	return mini(4,maxi(faction_reputation(0),faction_reputation(1)))
+
+func faction_accessible(i:int)->bool:
+	if i<0 or i>=Narrative.FACTIONS.size():return false
+	var f:Dictionary=Narrative.FACTIONS[i]
+	return faction_reputation(i)>=f.threshold and highest_region()>=f.region
+
+func faction_site_id(i:int)->int:
+	if i<0 or i>=Narrative.FACTIONS.size():return -1
+	var f:Dictionary=Narrative.FACTIONS[i]
+	return int(Frontier.ids(f.region)[f.site_local])
+
+func can_claim_faction(i:int)->bool:
+	if battle>=0 or dungeon>=0 or not faction_accessible(i) or faction_reward_claimed[i]>0:return false
+	var f:Dictionary=Narrative.FACTIONS[i];var site:int=faction_site_id(i)
+	return region==f.region and frontier_sites.has(site) and position.distance_to(point(Frontier.site(site).pos))<=1.5 and can_narrative_reward(f.reward)
+
+func claim_faction(i:int)->bool:
+	if not can_claim_faction(i):return false
+	faction_reward_claimed[i]=1
+	grant_narrative_reward(Narrative.FACTIONS[i].reward)
+	return true
+
+func companion_unlocked(i:int)->bool:
+	if i<0 or i>=Narrative.COMPANIONS.size():return false
+	var c:Dictionary=Narrative.COMPANIONS[i]
+	return owned.has(i) and level>=c.level and highest_region()>=c.region
+
+func can_choose_companion(i:int,choice:int)->bool:
+	return companion_unlocked(i) and choice>=0 and choice<=1 and companion_choices[i]<0 and at_settlement()
+
+func choose_companion(i:int,choice:int)->bool:
+	if not can_choose_companion(i,choice):return false
+	companion_choices[i]=choice
+	return true
+
+func companion_ready(i:int)->bool:
+	if not companion_unlocked(i) or companion_choices[i]<0 or companion_claimed[i]>0:return false
+	return Narrative.objectives_met(self,Narrative.COMPANIONS[i].choices[companion_choices[i]].objectives)
+
+func can_claim_companion(i:int)->bool:
+	if not at_settlement() or not companion_ready(i):return false
+	return can_narrative_reward(Narrative.COMPANIONS[i].choices[companion_choices[i]].reward)
+
+func claim_companion(i:int)->bool:
+	if not can_claim_companion(i):return false
+	companion_claimed[i]=1
+	grant_narrative_reward(Narrative.COMPANIONS[i].choices[companion_choices[i]].reward)
+	return true
+
+func companion_bonus(i:int,stat:String)->int:
+	if i<0 or i>=Narrative.COMPANIONS.size() or companion_choices[i]<0 or companion_claimed[i]==0:return 0
+	var c:Dictionary=Narrative.COMPANIONS[i].choices[companion_choices[i]]
+	return int(c.bonus_value) if c.bonus_stat==stat else 0
+
+func narrative_objective_target(objective:Array)->Dictionary:
+	var kind:String=objective[0];var realm:int=objective[1];var id:int=Narrative.objective_id(objective)
+	match kind:
+		"poi":return task_place(kind,id,realm,"Zbadaj: "+DISCOVERIES[id].name)
+		"enemy":return task_place(kind,id,realm,"Pokonaj: "+ENEMIES[id].name)
+		"resource":return task_place(kind,id,realm,"Zbierz wskazane złoże")
+		"gate":return {"kind":"gate","id":realm,"region":realm,"pos":point(Dungeon.MAPS[realm].entry),"goal":"Oczyść: "+Dungeon.MAPS[id].name,"done":false}
+		"frontier_site","frontier_enemy","frontier_cache":
+			var d:Dictionary=Frontier.site(id) if kind=="frontier_site" else Frontier.group(id) if kind=="frontier_enemy" else Frontier.cache(id)
+			return {"kind":kind,"id":id,"region":realm,"pos":point(d.pos),"goal":("Zbadaj: "+d.name if kind=="frontier_site" else "Pokonaj: "+d.name if kind=="frontier_enemy" else "Zbierz wskazaną skrytkę"),"done":false}
+	return {"kind":"npc","id":0,"region":0,"pos":NPC_POS,"done":true,"goal":"Brak dalszego celu"}
+
+func late_act_target(r:int)->Dictionary:
+	var i:int=r-4
+	if i<0 or i>=2:return {"kind":"npc","id":0,"region":0,"pos":NPC_POS,"done":true,"goal":"Brak aktu"}
+	if late_act_claimed[i]>0:return {"kind":"npc","id":0,"region":r,"pos":NPC_POS,"done":true,"goal":"Akt ukończony"}
+	if i==1 and late_act_claimed[0]==0:return late_act_target(4)
+	if late_act_choices[i]<0:return task_place("npc",0,r,"Porozmawiaj z "+REGIONS[r].npc)
+	for objective in Narrative.ACTS[i].choices[late_act_choices[i]].objectives:
+		if not Narrative.objective_met(self,objective):return narrative_objective_target(objective)
+	return task_place("npc",0,r,"Odbierz nagrodę u "+REGIONS[r].npc)
+
+func companion_target(i:int)->Dictionary:
+	if i<0 or i>=Narrative.COMPANIONS.size():return {"kind":"npc","id":0,"region":0,"pos":NPC_POS,"done":true,"goal":"Brak historii"}
+	var c:Dictionary=Narrative.COMPANIONS[i]
+	if companion_claimed[i]>0:return {"kind":"npc","id":0,"region":0,"pos":NPC_POS,"done":true,"goal":"Historia ukończona"}
+	if not owned.has(i):return task_place("npc",0,0,"Zrekrutuj bohatera: "+HEROES[i].name)
+	if level<c.level or highest_region()<c.region:return task_place("npc",0,0,"Wymagany poziom %d i kraina %s"%[c.level,REGIONS[c.region].name])
+	if companion_choices[i]<0:return task_place("npc",0,0,"Porozmawiaj z "+HEROES[i].name+" w osadzie")
+	for objective in c.choices[companion_choices[i]].objectives:
+		if not Narrative.objective_met(self,objective):return narrative_objective_target(objective)
+	return task_place("npc",0,0,"Wróć do osady i zakończ historię: "+HEROES[i].name)
+
+func faction_target(i:int)->Dictionary:
+	if i<0 or i>=Narrative.FACTIONS.size():return {"kind":"npc","id":0,"region":0,"pos":NPC_POS,"done":true,"goal":"Brak frakcji"}
+	var f:Dictionary=Narrative.FACTIONS[i]
+	if faction_reward_claimed[i]>0:return {"kind":"npc","id":0,"region":f.region,"pos":NPC_POS,"done":true,"goal":"Nagroda frakcji odebrana"}
+	if faction_reputation(i)<f.threshold:return task_place("npc",0,0,"Zdobądź reputację: %d/%d"%[faction_reputation(i),f.threshold])
+	if highest_region()<f.region:return task_place("npc",0,0,"Odblokuj krainę: "+REGIONS[f.region].name)
+	var id:int=faction_site_id(i)
+	return {"kind":"frontier_site","id":id,"region":f.region,"pos":point(Frontier.site(id).pos),"goal":"Otwórz: "+f.vault,"done":false}
+
+func pin_companion(i:int)->bool:
+	if battle>=0 or not companion_unlocked(i) or companion_claimed[i]>0:return false
+	tracked_companion=i
+	tracked_faction=-1
+	return true
+
+func pin_faction(i:int)->bool:
+	if battle>=0 or not faction_accessible(i) or faction_reward_claimed[i]>0:return false
+	tracked_faction=i
+	tracked_companion=-1
+	return true
+
+func active_target()->Dictionary:
+	if tracked_companion>=0:return companion_target(tracked_companion)
+	if tracked_faction>=0:return faction_target(tracked_faction)
+	return task_target(tracked_task)
 
 func near_story_npc()->bool:
 	return battle<0 and dungeon<0 and position.distance_to(NPC_POS)<=1.45
@@ -378,7 +557,7 @@ func build_facility(i:int)->bool:
 	return true
 
 func shop_price(index:int)->int:
-	return int(Economy.SHOP[index].price)-2*maxi(0,int(facilities[0])-1)
+	return maxi(1,int(Economy.SHOP[index].price)-2*maxi(0,int(facilities[0])-1)-faction_discount())
 
 func can_buy(index:int)->bool:
 	if index<0 or index>=Economy.SHOP.size() or battle>=0 or dungeon>=0:return false
@@ -392,7 +571,7 @@ func buy_item(index:int)->bool:
 	return true
 
 func trade_cost(resource:int)->int:
-	return (18 if resource==0 else 20)-maxi(0,int(facilities[0])-1)
+	return (18 if resource==0 else 20)-maxi(0,int(facilities[0])-1)-faction_discount()
 
 func can_trade(resource:int,buy:bool)->bool:
 	if resource<0 or resource>1 or facilities[0]<1 or battle>=0 or dungeon>=0:return false
@@ -544,7 +723,7 @@ func attribute_attack(i:int)->int:
 	return attribute(i,0)*(2 if i in [0,4,5] else 1)+attribute(i,1)*(2 if i in [1,7] else 0)+attribute(i,3)*(2 if i in [2,3,6,8,9] else 0)
 
 func defense(i:int)->int:
-	return int(HEROES[i].def)+item_stat(i,"def")+floori(attribute(i,1)/2.0)+tree_bonus(i,"defense")
+	return int(HEROES[i].def)+item_stat(i,"def")+floori(attribute(i,1)/2.0)+tree_bonus(i,"defense")+companion_bonus(i,"defense")
 
 func critical_chance(i:int)->int:
 	return 3*attribute(i,5)+tree_bonus(i,"crit")+item_stat(i,"crit_chance")
@@ -571,7 +750,7 @@ func next_budget()->int:
 	return maxi(1,alive_heroes().size()-int(Tactics.DIFFICULTIES[difficulty].speed))
 
 func hero_speed(i:int)->int:
-	var speed:int=BASE_SPEED[i]+3*attribute(i,1)+tree_bonus(i,"speed")+item_stat(i,"speed")
+	var speed:int=BASE_SPEED[i]+3*attribute(i,1)+tree_bonus(i,"speed")+item_stat(i,"speed")+companion_bonus(i,"speed")
 	var w:int=equipment[i*3]
 	var a:int=equipment[i*3+1]
 	if w in [1,3]:speed+=5
@@ -979,9 +1158,9 @@ func group_expire():
 
 func tactical_copy():
 	var c=get_script().new()
-	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total"]:
+	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total","tracked_companion","tracked_faction","tracked_task"]:
 		c.set(key,get(key))
-	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","rune_progress","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","rune_progress","late_act_choices","late_act_claimed","companion_choices","companion_claimed","faction_reward_claimed","frontier_sites","frontier_caches","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
 		c.set(key,get(key).duplicate(true))
 	c.simulation=true
 	return c
@@ -1212,7 +1391,7 @@ func max_hp(i:int)->int:
 	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10+item_stat(i,"hp")+12*attribute(i,2)+tree_bonus(i,"hp")
 
 func attack(i:int)->int:
-	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")+attribute_attack(i)+tree_bonus(i,"attack")
+	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")+attribute_attack(i)+tree_bonus(i,"attack")+companion_bonus(i,"attack")
 
 func item_stat(hero:int,key:String)->int:
 	return Kit.stat(equipment,equipment_rolls,hero,key)
@@ -1526,6 +1705,9 @@ func enemy_data(id:int)->Dictionary:
 	if id==15 and act_claimed[2]>0:
 		if act_choices[2]==0:e.armor-=12
 		else:e.atk-=12
+	if late_act_claimed[0]>0 and Dungeon.is_battle(id) and Dungeon.from_battle(id) in [Dungeon.entrance_boss(5),Dungeon.entrance_boss(11)]:
+		if late_act_choices[0]==0:e.armor=maxi(0,e.armor-8)
+		else:e.atk=maxi(1,e.atk-12)
 	var diff:Dictionary=Tactics.DIFFICULTIES[difficulty]
 	e.hp=roundi(e.hp*diff.hp)
 	e.atk=roundi(e.atk*diff.atk)
@@ -1801,6 +1983,8 @@ var tracked_task:int=0
 func task_pin(i:int)->bool:
 	if i<0 or i>4 or battle>=0:return false
 	tracked_task=i
+	tracked_companion=-1
+	tracked_faction=-1
 	return true
 
 func task_place(kind:String,id:int,realm:int,goal:String)->Dictionary:
@@ -1847,7 +2031,8 @@ func act_target(realm:int)->Dictionary:
 	return {"done":true,"goal":"Brak dalszego celu"}
 
 func task_target(i:int)->Dictionary:
-	if region>=4 and i in [1,2,3]:
+	if region>=4 and i==1:return late_act_target(region)
+	if region>=4 and i in [2,3]:
 		var site:int=Frontier.ids(region)[2 if i!=3 else 4]
 		var g:Dictionary=Frontier.site(site)
 		if not frontier_sites.has(site):return {"kind":"frontier_site","id":site,"region":region,"pos":point(g.pos),"goal":"Zbadaj: "+g.name,"done":false}
@@ -1867,6 +2052,8 @@ func task_target(i:int)->Dictionary:
 				5,6:
 					if act_claimed[2]==0:return act_target(2)
 					if act_claimed[3]==0:return act_target(3)
+					if late_act_claimed[0]==0:return late_act_target(4)
+					if late_act_claimed[1]==0:return late_act_target(5)
 					return {"done":true,"goal":"Kampania ukończona"}
 		1:return act_target(region)
 		2:
@@ -1937,7 +2124,7 @@ func is_explored(r:int,p:Vector2)->bool:
 	return explored_lookup.has(Frontier.chunk_id(r,p))
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"rune_progress":rune_progress.duplicate(),"village_buildings":village_buildings.duplicate(),"worker_total":worker_total,"workers":workers.duplicate(),"potions":potions,"brewed_total":brewed_total,"caravan_route":caravan_route,"caravan_remaining":caravan_remaining,"caravan_completed":caravan_completed,"tempered_total":tempered_total,"village_contracts":village_contracts.duplicate(),"village_goals":village_goals.duplicate(),"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"late_act_choices":late_act_choices.duplicate(),"late_act_claimed":late_act_claimed.duplicate(),"companion_choices":companion_choices.duplicate(),"companion_claimed":companion_claimed.duplicate(),"faction_reward_claimed":faction_reward_claimed.duplicate(),"tracked_companion":tracked_companion,"tracked_faction":tracked_faction,"rune_progress":rune_progress.duplicate(),"village_buildings":village_buildings.duplicate(),"worker_total":worker_total,"workers":workers.duplicate(),"potions":potions,"brewed_total":brewed_total,"caravan_route":caravan_route,"caravan_remaining":caravan_remaining,"caravan_completed":caravan_completed,"tempered_total":tempered_total,"village_contracts":village_contracts.duplicate(),"village_goals":village_goals.duplicate(),"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -2053,7 +2240,15 @@ func restore(original:Dictionary)->bool:
 		data.village_contracts=[0,0,0,0,0,0];data.village_goals=[0,0,0,0,0,0];data.version=16
 	if data.get("version")==16:
 		data.rune_progress=[0,0,0,0,0,0];data.version=17
+	if data.get("version")==17:
+		data.late_act_choices=[-1,-1];data.late_act_claimed=[0,0]
+		data.companion_choices=[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1];data.companion_claimed=[0,0,0,0,0,0,0,0,0,0]
+		data.faction_reward_claimed=[0,0];data.tracked_companion=-1;data.tracked_faction=-1;data.version=18
 	if data.get("version")!=VERSION:return false
+	if not valid_fixed(data.get("late_act_choices"),2,-1,1) or not valid_fixed(data.get("late_act_claimed"),2,0,1):return false
+	if not valid_fixed(data.get("companion_choices"),HEROES.size(),-1,1) or not valid_fixed(data.get("companion_claimed"),HEROES.size(),0,1):return false
+	if not valid_fixed(data.get("faction_reward_claimed"),Narrative.FACTIONS.size(),0,1):return false
+	if not valid_int(data.get("tracked_companion"),-1,HEROES.size()-1) or not valid_int(data.get("tracked_faction"),-1,Narrative.FACTIONS.size()-1) or (data.tracked_companion>=0 and data.tracked_faction>=0):return false
 	if not valid_fixed(data.get("rune_progress"),Frontier.REALMS,0,3):return false
 	if not data.get("auto_battle",false) is bool or not data.get("battle_fast",false) is bool:return false
 	if not valid_ids(data.get("explored_chunks"),Frontier.REALMS*Frontier.CHUNKS*Frontier.CHUNKS,Frontier.REALMS*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),Dungeon.MAPS.size()*49,Dungeon.MAPS.size()*49):return false
@@ -2155,6 +2350,23 @@ func restore(original:Dictionary)->bool:
 	if data.act_claimed[3]>0 and not normalized_defeated.has(15):return false
 	if unlocked==3 and normalized_defeated.has(15) and data.act_claimed[3]>0:
 		unlocked=5 if data.dungeon_defeated.has(Dungeon.entrance_boss(4)) else 4
+	for i in 2:
+		var choice:int=int(data.late_act_choices[i]);var claimed:int=int(data.late_act_claimed[i])
+		if choice>=0 and (unlocked<i+4 or data.act_claimed[3]==0 or (i==1 and data.late_act_claimed[0]==0)):return false
+		if claimed>0 and (choice<0 or not Narrative.objectives_met(data,Narrative.ACTS[i].choices[choice].objectives)):return false
+	for i in HEROES.size():
+		var choice:int=int(data.companion_choices[i]);var claimed:int=int(data.companion_claimed[i]);var record:Dictionary=Narrative.COMPANIONS[i]
+		if choice>=0 and (not normalized_owned.has(i) or data.level<record.level or unlocked<record.region):return false
+		if claimed>0 and (choice<0 or not Narrative.objectives_met(data,record.choices[choice].objectives)):return false
+	for i in Narrative.FACTIONS.size():
+		var faction:Dictionary=Narrative.FACTIONS[i]
+		if data.faction_reward_claimed[i]>0 and (unlocked<faction.region or Narrative.reputation(data,i)<faction.threshold or not data.frontier_sites.has(int(Frontier.ids(faction.region)[faction.site_local]))):return false
+	if data.tracked_companion>=0:
+		var i:int=int(data.tracked_companion)
+		if not normalized_owned.has(i) or data.level<Narrative.COMPANIONS[i].level or unlocked<Narrative.COMPANIONS[i].region:return false
+	if data.tracked_faction>=0:
+		var i:int=int(data.tracked_faction);var f:Dictionary=Narrative.FACTIONS[i]
+		if unlocked<f.region or Narrative.reputation(data,i)<f.threshold:return false
 	if data.region>unlocked or data.discovered.any(func(i):return discovery_region(int(i))>unlocked):return false
 	if old_map:
 		# The previous whole 60x60 atlas was visible; keep that visibility in unlocked realms.
@@ -2239,6 +2451,13 @@ func restore(original:Dictionary)->bool:
 	sidequests=data.sidequests.map(func(n):return int(n))
 	act_choices=data.act_choices.map(func(n):return int(n))
 	act_claimed=data.act_claimed.map(func(n):return int(n))
+	late_act_choices=data.late_act_choices.map(func(n):return int(n))
+	late_act_claimed=data.late_act_claimed.map(func(n):return int(n))
+	companion_choices=data.companion_choices.map(func(n):return int(n))
+	companion_claimed=data.companion_claimed.map(func(n):return int(n))
+	faction_reward_claimed=data.faction_reward_claimed.map(func(n):return int(n))
+	tracked_companion=int(data.tracked_companion)
+	tracked_faction=int(data.tracked_faction)
 	tale_choices=data.tale_choices.map(func(n):return int(n))
 	difficulty=int(data.difficulty)
 	attributes=data.attributes.map(func(n):return int(n))

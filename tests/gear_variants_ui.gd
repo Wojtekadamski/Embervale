@@ -20,7 +20,7 @@ func add(id:int,roll:int):
 func run():
 	game=load("res://main.tscn").instantiate();root.add_child(game)
 	await process_frame;await process_frame
-	await tap(400,601);await tap(834,708);await tap(894,131);await tap(414,320)
+	await tap(400,601);await tap(400,601);await tap(834,708);await tap(894,131);await tap(414,320)
 	if game.modal!="hero":fail("hero profile");return
 	add(0,0);add(0,1);add(0,5)
 	for roll in [1,2,5,6,9,10,13]:add(1,roll)
