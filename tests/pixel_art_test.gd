@@ -9,8 +9,8 @@ func check(ok:bool,msg:String):
 		printerr("FAIL: "+msg)
 
 func _initialize():
-	for name in ["heroes","enemies","objects"]:
-		var tex=load("res://assets/pixel/"+name+".png") as Texture2D
+	for name in ["pixel/heroes","pixel/enemies","pixel/objects","dark/heroes","dark/objects"]:
+		var tex=load("res://assets/"+name+".png") as Texture2D
 		check(tex!=null,name+" loaded")
 		if tex==null:continue
 		var img:Image=tex.get_image()
@@ -20,15 +20,25 @@ func _initialize():
 			var bounds:Rect2i=cell.get_used_rect()
 			check(bounds.size.x>=15 and bounds.size.y>=20,name+" populated "+str(i))
 			check(bounds.end.y==96 and bounds.position.x>0 and bounds.end.x<96,name+" bottom center padding "+str(i))
-	var tex=load("res://assets/pixel/terrain.png") as Texture2D
-	check(tex!=null,"terrain loaded")
-	if tex!=null:
-		var img=tex.get_image()
-		check(img.get_size()==Vector2i(240,360),"terrain atlas dimensions")
-		for i in range(48):
-			var cell=img.get_region(Rect2i(i%4*60,floori(i/4.0)*30,60,30))
-			check(cell.get_pixel(30,15).a>.99 and cell.get_pixel(0,0).a==0.0,"terrain diamond "+str(i))
-	var icon=load("res://assets/pixel/icon.png") as Texture2D
-	check(icon!=null and icon.get_size()==Vector2(192,192),"launcher icon")
+	for pack_name in ["pixel","dark"]:
+		var tex=load("res://assets/"+pack_name+"/terrain.png") as Texture2D
+		check(tex!=null,pack_name+" terrain loaded")
+		if tex!=null:
+			var img=tex.get_image()
+			check(img.get_size()==Vector2i(240,360),pack_name+" terrain atlas dimensions")
+			for i in range(48):
+				var cell=img.get_region(Rect2i(i%4*60,floori(i/4.0)*30,60,30))
+				check(cell.get_pixel(30,15).a>.99 and cell.get_pixel(0,0).a==0.0,pack_name+" terrain diamond "+str(i))
+		var icon=load("res://assets/"+pack_name+"/icon.png") as Texture2D
+		check(icon!=null and icon.get_size()==Vector2(192,192),pack_name+" launcher icon")
+	for name in ["light","mist","vignette"]:
+		var tex=load("res://assets/dark/"+name+".png") as Texture2D
+		check(tex!=null,name+" loaded")
+		if tex==null:continue
+		var img:Image=tex.get_image()
+		var center:Color=img.get_pixel(floori(img.get_width()/2.0),floori(img.get_height()/2.0))
+		var edge:Color=img.get_pixel(0,0)
+		if name=="vignette":check(center.a==0.0 and edge.a>0.25,"vignette dark edges, clear center")
+		else:check(center.a>0.1 and edge.a==0.0,name+" transparent edges and visible center")
 	print("EMBER_PIXEL_ART: %d checks, %d failed"%[checks,failures])
 	quit(1 if failures>0 else 0)

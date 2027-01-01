@@ -2,6 +2,15 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki wektorowe i fabuła — bez cudzych assetów.
 
+## 0.4.0-alpha — Dark fantasy
+
+- Nowe oryginalne sylwetki dziesięciu bohaterów, postaci NPC i gotyckich budynków: pociemniała stal, surowe skóry, czarne dachy i tkaniny, światła w oknach.
+- Mroczne kafelki lasu, lodowej przełęczy i popielnych ruin, ambient światła pochodni, przelatująca mgła, śnieg i iskry. Ciepłe światło ognia kontrastuje z chłodnym otoczeniem.
+- Ciemny interfejs z mosiężnymi obramowaniami i czytelnym tekstem, nowa ikona, bardziej czytelna formacja i osobna warstwa etykiet.
+- Styl pixel art, dotychczasowe mechaniki oraz zapis zachowane; oryginalne wcześniejsze atlasy pozostają w repozytorium.
+
+[Opis dark-fantasy atlasów i efektów](assets/dark/README.md).
+
 ## 0.3.0-alpha — Pixel art
 
 - Nowa spójna oprawa: 12 spriteów bohaterów/NPC, 12 przeciwników, 12 obiektów środowiska, 48 wariantów terenu w trzech biomach.
