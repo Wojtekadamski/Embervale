@@ -9,7 +9,7 @@ func check(ok:bool,msg:String):
 		printerr("FAIL: "+msg)
 
 func _initialize():
-	for name in ["pixel/heroes","pixel/enemies","pixel/objects","dark/heroes","dark/objects"]:
+	for name in ["pixel/heroes","pixel/enemies","pixel/objects","dark/heroes","dark/objects","world/landmarks","world/icons"]:
 		var tex=load("res://assets/"+name+".png") as Texture2D
 		check(tex!=null,name+" loaded")
 		if tex==null:continue
@@ -40,5 +40,10 @@ func _initialize():
 		var edge:Color=img.get_pixel(0,0)
 		if name=="vignette":check(center.a==0.0 and edge.a>0.25,"vignette dark edges, clear center")
 		else:check(center.a>0.1 and edge.a==0.0,name+" transparent edges and visible center")
+	var title_font=load("res://assets/fonts/Cinzel.ttf") as Font
+	check(title_font!=null,"Cinzel heading font loaded")
+	if title_font!=null:
+		for ch in "ĄĆĘŁŃÓŚŹŻąćęłńóśźż":
+			check(title_font.has_char(ch.unicode_at(0)),"Polish font char "+ch)
 	print("EMBER_PIXEL_ART: %d checks, %d failed"%[checks,failures])
 	quit(1 if failures>0 else 0)

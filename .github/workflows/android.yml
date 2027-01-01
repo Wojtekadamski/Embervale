@@ -30,6 +30,8 @@ jobs:
           grep -q '0 failed' /tmp/model.log
           godot --headless --script tests/progression_test.gd | tee /tmp/progression.log
           grep -q 'EMBER_PROGRESSION: .*0 failed' /tmp/progression.log
+          godot --headless --script tests/discovery_test.gd | tee /tmp/discovery.log
+          grep -q 'EMBER_DISCOVERY: .*0 failed' /tmp/discovery.log
           godot --headless --script tests/pixel_art_test.gd | tee /tmp/pixel.log
           grep -q 'EMBER_PIXEL_ART: .*0 failed' /tmp/pixel.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd | tee /tmp/ui.log

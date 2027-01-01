@@ -11,6 +11,9 @@ const TERRAIN_ART:Texture2D=preload("res://assets/dark/terrain.png")
 const LIGHT_ART:Texture2D=preload("res://assets/dark/light.png")
 const MIST_ART:Texture2D=preload("res://assets/dark/mist.png")
 const VIGNETTE_ART:Texture2D=preload("res://assets/dark/vignette.png")
+const LANDMARK_ART:Texture2D=preload("res://assets/world/landmarks.png")
+const ICON_ART:Texture2D=preload("res://assets/world/icons.png")
+const HEADING:Font=preload("res://assets/fonts/Cinzel.ttf")
 const CELL=96
 const ENEMY_HEIGHTS=[40,48,53,64,43,54,54,64,45,56,52,68]
 const N=25
@@ -39,9 +42,20 @@ var approaching_npc:bool=false
 var hero_facing:float=1.0
 var is_walking:bool=false
 var world_labels:Array=[]
+var actor_bounds:Array=[]
+var decorations:Array=[[],[],[]]
+var path_tiles:Array=[{}, {}, {}]
+var approaching_discovery:int=-1
+var selected_discovery:int=-1
+const ROUTES=[
+	[Vector2(3,4),Vector2(6,4.3),Vector2(9,7),Vector2(11,10),Vector2(14,9.2),Vector2(16,12),Vector2(16,17),Vector2(22,17)],
+	[Vector2(3,4),Vector2(6,4),Vector2(9,5),Vector2(10,10),Vector2(14,11),Vector2(15,14),Vector2(17,18),Vector2(22,17)],
+	[Vector2(3,4),Vector2(6,4),Vector2(8,8),Vector2(10,10),Vector2(14,7),Vector2(17,13),Vector2(17,17),Vector2(22,20)]
+]
 
 func _ready():
 	texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+	build_decorations()
 	update_checker=preload("res://scripts/update_check.gd").new()
 	add_child(update_checker)
 	update_checker.completed.connect(func(message:String,url:String):
@@ -99,6 +113,7 @@ func _process(dt):
 			var v=Vector2(stick.x+stick.y,stick.y-stick.x).normalized()
 			target=state.position+v*0.9
 			approaching_npc=false
+			approaching_discovery=-1
 		target=target.clamp(Vector2(1,1),Vector2(23,23))
 		var before:Vector2=state.position
 		state.position=state.position.move_toward(target,dt*3.1)
@@ -110,6 +125,11 @@ func _process(dt):
 			approaching_npc=false
 			target=state.position
 			modal="npc"
+		if approaching_discovery>=0 and state.position.distance_to(Campaign.point(Campaign.DISCOVERIES[approaching_discovery].pos))<1.20:
+			selected_discovery=approaching_discovery
+			approaching_discovery=-1
+			target=state.position
+			modal="discovery"
 		for i in Campaign.RESOURCES.size():
 			if state.gather(i):
 				var r:Dictionary=Campaign.RESOURCES[i]
@@ -117,7 +137,7 @@ func _process(dt):
 				tell("+%d %s"%[r.amount,names[r.type]])
 				save_game()
 		for i in Campaign.ENEMIES.size():
-			if state.begin(i):
+			if modal=="" and state.begin(i):
 				battle_timer=0
 				target=state.position
 				break
@@ -143,18 +163,66 @@ func poly(points:Array,c:Color):
 func shape(p:Vector2,r:Vector2,c:Color):
 	poly([p+Vector2(0,-r.y),p+Vector2(r.x,0),p+Vector2(0,r.y),p+Vector2(-r.x,0)],c)
 
-func box(r:Rect2,c:Color,edge:Color=Color("#6f947a"),radius:int=12):
-	var s=StyleBoxFlat.new()
-	s.bg_color=c.lerp(Color("#1a1923"),0.65)
-	s.border_color=edge.lerp(Color("#a8916f"),0.48)
-	s.set_border_width_all(2)
-	s.set_corner_radius_all(mini(radius,4))
-	draw_style_box(s,r)
-	if r.size.x>=85 and r.size.y>=26:
-		# Two-pixel engraved upper edge and restrained gold corner details.
-		draw_line(r.position+Vector2(7,4),r.position+Vector2(r.size.x-7,4),Color(0.82,0.68,0.45,0.22),1)
-		draw_rect(Rect2(r.position+Vector2(3,3),Vector2(3,3)),s.border_color.lightened(.20))
-		draw_rect(Rect2(r.end-Vector2(6,6),Vector2(3,3)),s.border_color.lightened(.12))
+func box(r:Rect2,c:Color,edge:Color=Color("#9a8668"),radius:int=16):
+	var panel=StyleBoxFlat.new()
+	panel.bg_color=c.lerp(Color("#201b25"),0.55)
+	panel.border_color=edge.lerp(Color("#b39a75"),0.32)
+	panel.set_border_width_all(2)
+	panel.set_corner_radius_all(mini(radius,floori(r.size.y*0.40)))
+	if r.size.y>=38:
+		panel.shadow_size=4
+		panel.shadow_color=Color(0,0,0,0.28)
+		panel.shadow_offset=Vector2(0,3)
+	draw_style_box(panel,r)
+	if r.size.x>=180 and r.size.y>=85:
+		# Engraved inset lines and four beveled brass corner lozenges.
+		var e=panel.border_color.darkened(.22)
+		draw_line(r.position+Vector2(24,7),r.position+Vector2(r.size.x-24,7),e,1,true)
+		draw_line(r.end-Vector2(24,7),Vector2(r.position.x+24,r.end.y-7),e,1,true)
+		for point in [r.position+Vector2(13,13),Vector2(r.end.x-13,r.position.y+13),Vector2(r.position.x+13,r.end.y-13),r.end-Vector2(13,13)]:
+			shape(point,Vector2(5,5),GOLD.darkened(.20))
+			shape(point,Vector2(2,2),INK)
+
+func heading(s:String,p:Vector2,size:int=24,c:Color=GOLD):
+	draw_string(HEADING,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,c)
+
+func heading_center(s:String,r:Rect2,size:int=20,c:Color=GOLD):
+	var w:float=HEADING.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
+	heading(s,Vector2(r.position.x+(r.size.x-w)/2,r.position.y+(r.size.y+size*.7)/2),size,c)
+
+func frame_arch(r:Rect2,c:Color,edge:Color):
+	var panel=StyleBoxFlat.new()
+	panel.bg_color=c
+	panel.border_color=edge
+	panel.set_border_width_all(3)
+	panel.corner_radius_top_left=floori(r.size.x/2)
+	panel.corner_radius_top_right=floori(r.size.x/2)
+	panel.corner_radius_bottom_left=22
+	panel.corner_radius_bottom_right=22
+	draw_style_box(panel,r)
+	shape(Vector2(r.get_center().x,r.position.y+8),Vector2(8,8),GOLD)
+	shape(Vector2(r.get_center().x,r.position.y+8),Vector2(3,3),INK)
+
+func medallion(p:Vector2,radius:float,selected:bool=false):
+	draw_circle(p+Vector2(0,4),radius+4,Color(0,0,0,.4))
+	draw_circle(p,radius+4,Color("#73604b") if not selected else Color("#bc9a56"))
+	draw_circle(p,radius+2,Color("#352932"))
+	draw_circle(p,radius,Color("#9c8060") if not selected else GOLD)
+	draw_circle(p,radius-3,Color("#211c29"))
+	draw_arc(p,radius-6,-PI,0,48,Color("#69523e"),1,true)
+	for j in 4:
+		var q=p+Vector2.from_angle(j*PI/2)*radius
+		shape(q,Vector2(3,3),Color("#c4a779") if selected else Color("#846e57"))
+
+func icon(id:int,p:Vector2,scale:float=1.0,tint:Color=Color.WHITE):
+	# The 32px icons in this atlas are bottom-center anchored.
+	art(ICON_ART,id,p+Vector2(0,16*scale),scale,1.0,tint)
+
+func radial_button(id:String,p:Vector2,label:String,icon_i:int,active:bool=true,accent:bool=false):
+	medallion(p,40,accent and active)
+	icon(icon_i,p,1.18,Color.WHITE if active else Color("#777783"))
+	heading_center(label,Rect2(p+Vector2(-70,44),Vector2(140,32)),17,PAPER if active else Color("#91898e"))
+	if active:buttons.append({"id":id,"rect":Rect2(p-Vector2(67,47),Vector2(134,126))})
 
 func txt(s:String,p:Vector2,size:int=20,c:Color=PAPER):
 	draw_string(font,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,c)
@@ -164,7 +232,7 @@ func centered(s:String,r:Rect2,size:int=20,c:Color=PAPER):
 	txt(s,Vector2(r.position.x+(r.size.x-w)/2,r.position.y+(r.size.y+size*0.7)/2),size,c)
 
 func button(id:String,r:Rect2,label:String,active:bool=true,accent:bool=false):
-	box(r,Color("#6c3437") if accent and active else Color("#373039") if active else Color("#252630"),GOLD if accent and active else Color("#9a8668") if active else Color("#4b4750"),11)
+	box(r,Color("#6c3437") if accent and active else Color("#373039") if active else Color("#252630"),GOLD if accent and active else Color("#9a8668") if active else Color("#4b4750"),mini(26,floori(r.size.y/2)))
 	centered(label,r,19,Color("#efe4cb") if active else Color("#9c98a0"))
 	if active: buttons.append({"id":id,"rect":r})
 
@@ -172,19 +240,70 @@ func hpbar(p:Vector2,w:float,value:float,c:Color=Color("#8fd186")):
 	draw_rect(Rect2(p,Vector2(w,7)),Color("#171a20"))
 	draw_rect(Rect2(p,Vector2(w*clampf(value,0,1),7)),c)
 
+func path_at(p:Vector2,r:int)->bool:
+	var route:Array=ROUTES[r]
+	for i in range(route.size()-1):
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p,route[i],route[i+1]))<0.78:return true
+	for i in range(r*4,r*4+4):
+		var landmark:Vector2=Campaign.point(Campaign.DISCOVERIES[i].pos)
+		var nearest:Vector2=route[0]
+		for j in range(route.size()-1):
+			var q:Vector2=Geometry2D.get_closest_point_to_segment(landmark,route[j],route[j+1])
+			if q.distance_to(landmark)<nearest.distance_to(landmark):nearest=q
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p,nearest,landmark))<0.60:return true
+	return false
+
+func terrain_kind(x:int,y:int,r:int)->int:
+	var key=Vector2i(x,y)
+	if path_tiles[r].has(key):return path_tiles[r][key]
+	var h:int=posmod(x*7919+y*6323+x*y*113,29)
+	var kind:int=0
+	if x>=24 and y>=12:kind=3
+	elif y>=24 and x>15:kind=3
+	elif x<=0 or y<=0 or x>=24 or y>=24:
+		kind=2 if h%5==0 else 0
+	elif path_at(Vector2(x,y),r):kind=1
+	elif x>=18 and y>=14:kind=2
+	elif h%13==0:kind=2
+	path_tiles[r][key]=kind
+	return kind
+
+func build_decorations():
+	var houses=[Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)]
+	for r in range(3):
+		var reserved:Array=[Vector2(4,4),Campaign.NPC_POS,Vector2(3,2)]
+		if r==0:reserved.append_array(houses)
+		for i in range(r*8,r*8+8):reserved.append(Campaign.point(Campaign.RESOURCES[i].pos))
+		for i in range(r*4,r*4+4):
+			reserved.append(Campaign.point(Campaign.ENEMIES[i].pos))
+			reserved.append(Campaign.point(Campaign.DISCOVERIES[i].pos))
+		for x in range(-10,35):
+			for y in range(-10,35):
+				var p=Vector2(x,y)
+				var outside:bool=x<1 or y<1 or x>23 or y>23
+				var kind:int=terrain_kind(x,y,r)
+				if kind==3:continue
+				if reserved.any(func(q):return p.distance_to(q)<1.02):continue
+				var h:int=posmod(x*539+y*673+x*y*193+r*73,37)
+				if outside:
+					if h<17:decorations[r].append({"p":p,"kind":"tree","i":h})
+					elif h<24:decorations[r].append({"p":p,"kind":"decor","i":10 if h%2==0 else 9})
+				elif kind!=1:
+					if h<5 and (p.distance_to(Vector2(4,4))>3.1):decorations[r].append({"p":p,"kind":"tree","i":h})
+					elif h<10:decorations[r].append({"p":p,"kind":"decor","i":9 if h%2==0 else 10})
+					elif h==13:decorations[r].append({"p":p,"kind":"decor","i":4 if r==2 else 8})
+		# Small details near the settlement, not additional obstacles.
+		if r==0:
+			decorations[r].append_array([{"p":Vector2(2.0,4.5),"kind":"decor","i":8},{"p":Vector2(6.7,3.0),"kind":"decor","i":7},{"p":Vector2(4.0,8.0),"kind":"decor","i":11}])
+
 func grass_cell(x:int,y:int):
 	var p=iso(Vector2(x,y))
 	if p.x<-65 or p.x>1345 or p.y<-90 or p.y>890:return
 	var h:int=posmod(x*7919+y*6323+x*y*113,29)
-	var kind:int=0
-	if x<=0 or y<=0 or x>=24 or y>=24:
-		kind=3
-	elif (y==4 and x<=21) or (x==9 and y<19) or (y==17 and x>=9):
-		kind=1
-	elif x>=18 and y>=14:
-		kind=2
+	var kind:int=terrain_kind(x,y,state.region)
 	var src=Rect2((h%4)*60,(state.region*4+kind)*30,60,30)
-	draw_texture_rect_region(TERRAIN_ART,Rect2(p-Vector2(60,30),Vector2(120,60)),src)
+	var outside:bool=x<1 or y<1 or x>23 or y>23
+	draw_texture_rect_region(TERRAIN_ART,Rect2(p-Vector2(60,30),Vector2(120,60)),src,Color("#b7c1c6") if outside else Color.WHITE)
 
 func art(tex:Texture2D,id:int,p:Vector2,scale:float=1.5,flip:float=1.0,tint:Color=Color.WHITE):
 	var src=Rect2((id%4)*CELL,floori(id/4.0)*CELL,CELL,CELL)
@@ -238,14 +357,15 @@ func atmosphere(front:bool):
 		draw_texture_rect(MIST_ART,Rect2(-210+sin(clock*.12)*100,120,1100,210),false,fog)
 		draw_texture_rect(MIST_ART,Rect2(480+cos(clock*.16)*160,240,900,165),false,Color(fog,0.48))
 
-func add_label(value:String,r:Rect2,bg:Color,edge:Color,size:int=13):
-	world_labels.append({"value":value,"rect":r,"bg":bg,"edge":edge,"size":size})
+func add_label(value:String,r:Rect2,bg:Color,edge:Color,size:int=13,avoid_actors:bool=false):
+	world_labels.append({"value":value,"rect":r,"bg":bg,"edge":edge,"size":size,"avoid_actors":avoid_actors})
 
 func draw_world_labels():
 	# Labels are a separate final world pass: foreground roofs never obscure text.
 	var placed:Array=[]
 	for label in world_labels:
 		var r:Rect2=label.rect
+		if label.avoid_actors and actor_bounds.any(func(other):return other.intersects(r)):continue
 		for attempt in range(3):
 			if not placed.any(func(other):return other.intersects(r)):break
 			r.position.y+=r.size.y+2
@@ -268,7 +388,7 @@ func house(p:Vector2,i:int):
 	shadow(p,44 if i==0 else 34)
 	art(OBJECT_ART,i,p,scale_f,1.0,ambient_color())
 	var r=Rect2(p+Vector2(-58,15),Vector2(116,28))
-	add_label(str(Campaign.BUILDINGS[i].name)+" "+str(state.building_levels[i]),r,Color("#25232b"),Color("#b09a6b"),13)
+	add_label(str(Campaign.BUILDINGS[i].name)+" "+str(state.building_levels[i]),r,Color("#25232b"),Color("#b09a6b"),13,true)
 
 func unit(p:Vector2,i:int,bob:float=0.0,enemy:bool=false,multiplier:float=1.0,flip:float=1.0):
 	var scale_f:float=1.55*multiplier
@@ -299,6 +419,7 @@ func effect(p:Vector2,enemy_id:int):
 func _draw():
 	buttons=[]
 	world_labels=[]
+	actor_bounds=[]
 	draw_rect(Rect2(0,0,1280,800),[Color("#1c2933"),Color("#2a3948"),Color("#332a32")][state.region])
 	var left:int=floori(camera.x)-13
 	var top:int=floori(camera.y)-13
@@ -314,13 +435,11 @@ func _draw():
 		if q.x>-170 and q.x<1450 and q.y>-120 and q.y<920:
 			glow(q,90+5*sin(clock*4+q.x),Color(1.0,.50,.20,.43))
 			objects.append({"p":light_pos,"kind":"torch","i":0})
-	for x in range(2,24):
-		for y in range(2,24):
-			var key:int=posmod(x*53+y*67+x*y*19,31)
-			if key in [0,7,17] and (x>7 or y>8) and x!=9 and y!=4 and y!=17:
-				objects.append({"p":Vector2(x,y),"kind":"tree","i":key})
-			elif key==8 and x>=18:
-				objects.append({"p":Vector2(x,y),"kind":"rock","i":key})
+	for prop in decorations[state.region]:
+		var q:Vector2=iso(prop.p)
+		if q.x>-140 and q.x<1420 and q.y>-100 and q.y<940:objects.append(prop)
+	for i in range(state.region*4,state.region*4+4):
+		objects.append({"p":Campaign.point(Campaign.DISCOVERIES[i].pos),"kind":"landmark","i":i})
 	var houses=[Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)]
 	if state.region==0:
 		for i in houses.size():
@@ -350,6 +469,19 @@ func _draw():
 		var i:int=obj.i
 		match obj.kind:
 			"tree": tree(p)
+			"decor":
+				shadow(p,23)
+				art(LANDMARK_ART,i,p,1.12,1.0,ambient_color())
+			"landmark":
+				var d:Dictionary=Campaign.DISCOVERIES[i]
+				shadow(p,34)
+				art(LANDMARK_ART,int(d.art),p,1.55)
+				if not state.discovered.has(i):
+					var marker:Vector2=p+Vector2(0,-115+roundf(sin(clock*3)*3))
+					medallion(marker,14,true)
+					icon(11,marker,0.64)
+					add_label(d.name,Rect2(p+Vector2(-100,14),Vector2(200,24)),Color("#342a32"),GOLD,12,true)
+				if state.battle<0:buttons.append({"id":"poi:"+str(i),"rect":Rect2(p+Vector2(-54,-134),Vector2(108,150))})
 			"torch": torch(p)
 			"rock": rock(p)
 			"house": house(p,i)
@@ -382,6 +514,7 @@ func _draw():
 					if facing==0:facing=1
 					if flash>0:p.x+=roundf(facing*flash*18)
 				unit(p,i,-walk_bob,false,1.0,facing)
+				actor_bounds.append(Rect2(p+Vector2(-24,-94),Vector2(48,96)))
 				hpbar(p+Vector2(-19,-96),38,float(state.hp[i])/state.max_hp(i))
 				if is_walking:
 					for dust in range(2):
@@ -400,73 +533,107 @@ func _draw():
 	draw_hud()
 	if modal!="": draw_modal()
 
+func map_point(pos:Vector2,center:Vector2)->Vector2:
+	return center+Vector2((pos.x-pos.y)*2.65,(pos.x+pos.y-24)*2.65)
+
 func draw_hud():
-	box(Rect2(20,16,1240,76),Color("#211d26ef"),Color("#9d8769"),15)
-	txt("EMBER",Vector2(40,47),25,GOLD)
-	txt("VALE",Vector2(132,47),25)
-	txt(Campaign.REGIONS[state.region].name,Vector2(40,72),15,Color("#c3b6a2"))
-	for k in 3:
-		var item=[["ZŁOTO",state.gold,GOLD],["DREWNO",state.wood,Color("#acdda7")],["KAMIEŃ",state.stone,Color("#c6d4db")]][k]
-		var x:float=335+k*170
-		draw_circle(Vector2(x,46),13,item[2])
-		txt(str(item[1]),Vector2(x+24,53),23)
-		txt(item[0],Vector2(x-8,74),12,Color("#b3c9b9"))
-	txt("POZIOM "+str(state.level),Vector2(890,46),22,GOLD)
-	hpbar(Vector2(889,62),154,float(state.xp)/(state.level*45),GOLD)
-	button("help",Rect2(1096,28,143,50),"Pomoc")
-	box(Rect2(22,108,352,107),Color("#211d26df"),Color("#9d8769"),12)
-	txt("KRONIKA • "+str(state.quest+1 if state.quest<5 else 5)+"/5",Vector2(39,135),15,GOLD)
+	# Separate sculpted crest, resources, experience and circular actions;
+	# deliberately leave the landscape visible between elements.
+	box(Rect2(18,16,294,76),Color("#30262b"),Color("#a88e66"),28)
+	medallion(Vector2(51,53),29,true)
+	icon(3,Vector2(51,53),1.25)
+	heading("EMBER VALE",Vector2(85,46),25,GOLD)
+	txt(Campaign.REGIONS[state.region].name,Vector2(86,71),15,Color("#c7b9a3"))
+	for k in range(3):
+		var item=[["ZŁOTO",state.gold],["DREWNO",state.wood],["KAMIEŃ",state.stone]][k]
+		var x:float=326+k*165
+		box(Rect2(x,26,151,53),Color("#29242c"),Color("#aa9068"),24)
+		icon(k,Vector2(x+27,52),0.94)
+		txt(str(item[1]),Vector2(x+51,54),22)
+		txt(item[0],Vector2(x+52,70),10,Color("#bca88c"))
+	box(Rect2(830,20,238,68),Color("#30262d"),Color("#ad925e"),27)
+	medallion(Vector2(859,53),24,true)
+	heading_center(str(state.level),Rect2(837,31,44,44),20,PAPER)
+	heading("POZIOM",Vector2(891,47),17,GOLD)
+	hpbar(Vector2(890,62),151,float(state.xp)/(state.level*45),GOLD)
+	medallion(Vector2(1178,48),27)
+	icon(8,Vector2(1178,48),1.0)
+	heading_center("Pomoc",Rect2(1115,74,126,21),13)
+	buttons.append({"id":"help","rect":Rect2(1096,18,143,80)})
+	# Journal tab styled as a leather page rather than an application card.
+	var quest_rect=Rect2(22,108,352,107)
+	box(quest_rect,Color("#352b2d"),Color("#a48a61"),22)
+	icon(8,Vector2(52,142),1.0)
+	heading("KRONIKA  "+str(state.quest+1 if state.quest<5 else 5)+"/5",Vector2(83,138),17,GOLD)
 	var quests=["Zbierz dwa złoża w dolinie.","Pokonaj leśnego wilka.","Zniszcz Strażnika Otchłani.","Pokonaj Króla Zimy.","Pokonaj Władcę Popiołu.","Królestwo odzyskało spokój!"]
-	txt(quests[state.quest],Vector2(39,165),19)
-	txt("Dotknij kroniki: zadania NPC",Vector2(39,193),16,Color("#c1b6a8"))
-	if state.battle<0:buttons.append({"id":"journal","rect":Rect2(22,108,352,107)})
-	var map=Rect2(1100,105,158,158)
-	box(map,Color("#211f29e8"),Color("#9e896b"))
-	for i in Campaign.RESOURCES.size():
-		if Campaign.resource_region(i)==state.region and not state.gathered.has(i): draw_circle(map.position+Vector2(9,9)+Campaign.point(Campaign.RESOURCES[i].pos)*5.7,3,GOLD)
-	for i in Campaign.ENEMIES.size():
-		if Campaign.enemy_region(i)==state.region and not state.defeated.has(i): draw_circle(map.position+Vector2(9,9)+Campaign.point(Campaign.ENEMIES[i].pos)*5.7,4,Color("#ea8c7e"))
-	draw_circle(map.position+Vector2(9,9)+Campaign.NPC_POS*5.7,4,Color("#f2e79a"))
-	draw_circle(map.position+Vector2(9,9)+state.position*5.7,5,Color("#c1f5d5"))
-	button("map",Rect2(1100,272,158,43),"Mapa świata",state.battle<0,true)
-	box(Rect2(20,650,1240,130),Color("#201e27f2"),Color("#9d8769"),16)
+	txt(quests[state.quest],Vector2(42,172),18)
+	txt("Odkrycia "+str(state.discovered.filter(func(i):return Campaign.discovery_region(i)==state.region).size())+"/4  •  dotknij kroniki",Vector2(42,197),14,Color("#c4b498"))
+	if state.battle<0:buttons.append({"id":"journal","rect":quest_rect})
+	# Circular compass minimap with an isometric projection.
+	var center=Vector2(1179,183)
+	medallion(center,71,true)
+	draw_circle(center,61,Color("#202932"))
+	draw_arc(center,60,0,TAU,64,Color("#665746"),1,true)
+	poly([center+Vector2(0,-58),center+Vector2(58,0),center+Vector2(0,58),center+Vector2(-58,0)],Color("#3a433b"))
+	for j in 4:
+		var v=Vector2.from_angle(j*PI/2)
+		draw_line(center+v*60,center+v*68,GOLD,2,true)
+	for i in range(state.region*8,state.region*8+8):
+		if not state.gathered.has(i):draw_circle(map_point(Campaign.point(Campaign.RESOURCES[i].pos),center),2.6,GOLD)
+	for i in range(state.region*4,state.region*4+4):
+		if not state.defeated.has(i):draw_circle(map_point(Campaign.point(Campaign.ENEMIES[i].pos),center),3.7,Color("#d87370"))
+		if not state.discovered.has(i):
+			shape(map_point(Campaign.point(Campaign.DISCOVERIES[i].pos),center),Vector2(3.5,3.5),Color("#c8b3ed"))
+	draw_circle(map_point(Campaign.NPC_POS,center),3.0,Color("#e9d291"))
+	draw_circle(map_point(state.position,center),4.5,Color("#b4ecd1"))
+	heading_center("N",Rect2(center+Vector2(-9,-87),Vector2(18,19)),13)
+	box(Rect2(1099,272,160,43),Color("#3b2b32"),GOLD,20)
+	icon(7,Vector2(1121,293),0.83)
+	heading("MAPA",Vector2(1140,299),17,PAPER)
+	if state.battle<0:buttons.append({"id":"map","rect":Rect2(1099,272,160,43)})
+	# Sculpted bottom ribbon with circular portraits. No full-width rectangular cards.
+	poly([Vector2(14,654),Vector2(682,654),Vector2(744,689),Vector2(744,786),Vector2(14,786)],Color(.07,.06,.10,.80))
+	draw_line(Vector2(21,655),Vector2(680,655),Color("#9d845a"),2,true)
+	draw_line(Vector2(681,655),Vector2(742,689),Color("#9d845a"),2,true)
 	for j in state.party.size():
 		var i:int=state.party[j]
-		var x:float=35+j*119
-		box(Rect2(x,663,109,102),Color("#322d37"),Color(Campaign.HEROES[i].color),10)
-		unit(Vector2(x+20,731),i,0,false,0.62)
-		txt(Campaign.HEROES[i].name,Vector2(x+42,694),15)
-		txt(str(state.attack(i))+" ATK",Vector2(x+42,715),13,GOLD)
-		if j==0:txt("FRONT",Vector2(x+42,735),10,Color("#d7b57a"))
-		hpbar(Vector2(x+9,747),90,float(state.hp[i])/state.max_hp(i))
-	button("party",Rect2(764,666,150,97),"Drużyna",state.battle<0,true)
-	button("base",Rect2(926,666,150,97),"Osada",state.battle<0)
-	button("home",Rect2(1088,666,155,97),"Powrót",state.battle<0)
+		var center_p=Vector2(76+j*114,710)
+		medallion(center_p,40,j==0)
+		unit(center_p+Vector2(0,28),i,0,false,0.69)
+		var hp_ratio:float=float(state.hp[i])/state.max_hp(i)
+		draw_arc(center_p,44,PI*.11,PI*.89,36,Color("#392a31"),5,true)
+		draw_arc(center_p,44,PI*.11,PI*(.11+.78*hp_ratio),36,Color("#8dcc93"),4,true)
+		heading_center(Campaign.HEROES[i].name,Rect2(center_p+Vector2(-54,45),Vector2(108,24)),14,PAPER)
+		txt(str(state.attack(i))+" ATK",center_p+Vector2(-22,81),11,GOLD)
+		if j==0:icon(3,center_p+Vector2(-36,-31),0.50)
+		if state.battle<0:buttons.append({"id":"detail:"+str(i),"rect":Rect2(center_p-Vector2(50,45),Vector2(100,116))})
+	radial_button("party",Vector2(839,704),"Drużyna",4,state.battle<0,true)
+	radial_button("base",Vector2(1001,704),"Osada",5,state.battle<0)
+	radial_button("home",Vector2(1164,704),"Powrót",6,state.battle<0)
 	if toast_time>0:
 		var r=Rect2(395,107,680,43)
-		box(r,Color("#33282bf2"),GOLD)
+		box(r,Color("#33282bf2"),GOLD,19)
 		centered(toast,r,19,GOLD)
 	if state.battle>=0:
-		box(Rect2(422,547,436,86),Color("#422f39f4"),Color("#dc9c7d"))
-		centered(Campaign.ENEMIES[state.battle].name,Rect2(430,552,420,32),22,GOLD)
-		centered(state.result,Rect2(430,587,420,32),16)
-		if flash>0:
-			effect(iso(Campaign.point(Campaign.ENEMIES[state.battle].pos)),state.battle)
+		box(Rect2(405,547,470,86),Color("#422f39f4"),Color("#dc9c7d"),24)
+		heading_center(Campaign.ENEMIES[state.battle].name,Rect2(410,552,460,32),19,GOLD)
+		centered(state.result,Rect2(410,587,460,32),16)
+		if flash>0:effect(iso(Campaign.point(Campaign.ENEMIES[state.battle].pos)),state.battle)
 
 func draw_modal():
 	buttons=[]
 	draw_rect(Rect2(0,0,1280,800),Color(0.025,0.06,0.08,0.77))
-	box(Rect2(180,95,920,610),Color("#27232d"),Color("#bbac76"),20)
+	box(Rect2(180,95,920,610),Color("#27232d"),Color("#bbac76"),34)
 	button("close",Rect2(990,110,90,44),"Zamknij")
 	match modal:
 		"intro":
-			txt("Witaj w Embervale",Vector2(234,167),34,GOLD)
+			heading("Witaj w Embervale",Vector2(234,167),31,GOLD)
 			txt("Ostatnia iskra",Vector2(234,224),25)
 			for j in 5:
 				txt(["Dolina zamilkła po pojawieniu się Strażnika Otchłani.","Odbuduj osadę i poprowadź drużynę przez lasy oraz ruiny.","Dotknij terenu, by przesunąć drużynę. Zasoby zbierasz z bliska.","Zbliż się do potwora — bohaterowie walczą automatycznie.","W menu Drużyna rekrutujesz, a w Osadzie ulepszasz budynki."][j],Vector2(234,278+j*45),20)
 			button("close",Rect2(234,575,330,66),"Rozpocznij wyprawę",true,true)
 		"party":
-			txt("Drużyna • "+str(state.party.size())+"/6  ·  talenty "+str(state.points),Vector2(214,157),29,GOLD)
+			heading("Drużyna • "+str(state.party.size())+"/6  ·  talenty "+str(state.points),Vector2(214,157),25,GOLD)
 			txt("Bohaterowie "+str(roster_page*6+1)+"–"+str(mini(roster_page*6+6,Campaign.HEROES.size())),Vector2(214,190),17)
 			button("pageprev",Rect2(810,164,119,38),"Wstecz",roster_page>0)
 			button("pagenext",Rect2(940,164,128,38),"Dalej",roster_page*6+6<Campaign.HEROES.size())
@@ -492,9 +659,9 @@ func draw_modal():
 		"hero":
 			var i:int=selected_hero
 			var h:Dictionary=Campaign.HEROES[i]
-			txt(h.name+" • "+h.role,Vector2(214,157),31,GOLD)
+			heading(h.name+" • "+h.role,Vector2(214,157),28,GOLD)
 			button("party",Rect2(842,110,132,44),"Drużyna")
-			box(Rect2(213,200,234,420),Color("#322a35"),Color(h.color),12)
+			frame_arch(Rect2(213,200,234,420),Color("#29232e"),Color(h.color).lerp(GOLD,.40))
 			unit(Vector2(330,430),i,0,false,2.4)
 			centered(h.role,Rect2(220,450,220,36),21,GOLD)
 			centered("HP "+str(state.max_hp(i))+"  ATK "+str(state.attack(i)),Rect2(220,490,220,34),19)
@@ -515,7 +682,7 @@ func draw_modal():
 			button("toggle:"+str(i),Rect2(773,558,295,58),"Do rezerwy" if state.party.has(i) else "Do drużyny",state.party.size()>1 if state.party.has(i) else state.party.size()<6)
 			txt("Front przyjmuje większość ataków. Rezerwa nie walczy.",Vector2(477,654),16,Color("#c3b6a2"))
 		"base":
-			txt("Osada • budowa i produkcja",Vector2(214,157),30,GOLD)
+			heading("Osada • budowa i produkcja",Vector2(214,157),26,GOLD)
 			txt("Co 20 s otrzymujesz zasoby. Twierdza umożliwia wyższe poziomy.",Vector2(214,190),17)
 			for i in Campaign.BUILDINGS.size():
 				var b:Dictionary=Campaign.BUILDINGS[i]
@@ -527,7 +694,7 @@ func draw_modal():
 				button("upgrade:"+str(i),Rect2(709,y+14,343,54),"%d zł  /  %d dr  /  %d kam"%c,state.gold>=c[0] and state.wood>=c[1] and state.stone>=c[2] and state.building_levels[i]<5 and (i==0 or state.building_levels[i]<=state.building_levels[0]),true)
 			button("research",Rect2(211,646,858,43),"Akademia i badania",true,true)
 		"research":
-			txt("Akademia",Vector2(214,157),31,GOLD)
+			heading("Akademia",Vector2(214,157),28,GOLD)
 			button("base",Rect2(842,110,132,44),"Osada")
 			txt("Badania zużywają zasoby. Limit wyznacza poziom twierdzy.",Vector2(214,190),17)
 			for i in Campaign.RESEARCH.size():
@@ -539,7 +706,7 @@ func draw_modal():
 				var c:Array=state.research_cost(i)
 				button("study:"+str(i),Rect2(734,y+24,315,65),"%d zł / %d dr / %d kam"%c,state.gold>=c[0] and state.wood>=c[1] and state.stone>=c[2] and state.research[i]<4 and state.research[i]<state.building_levels[0],true)
 		"map":
-			txt("Mapa świata",Vector2(214,157),31,GOLD)
+			heading("Mapa świata",Vector2(214,157),27,GOLD)
 			txt("Pokonaj regionalnego bossa, by otworzyć następną krainę.",Vector2(214,190),17)
 			for i in Campaign.REGIONS.size():
 				var r:Dictionary=Campaign.REGIONS[i]
@@ -558,7 +725,7 @@ func draw_modal():
 				button("travel:"+str(i),Rect2(x+13,558,248,58),"Podróżuj" if unlocked else "Pokonaj bossa",unlocked,true)
 		"journal","npc":
 			var r:Dictionary=Campaign.REGIONS[state.region]
-			txt("Kronika • "+r.name,Vector2(214,157),29,GOLD)
+			heading("Kronika • "+r.name,Vector2(214,157),26,GOLD)
 			box(Rect2(213,200,850,122),Color("#302a34"),Color("#a88d62"),10)
 			txt("Główna historia",Vector2(232,230),20,GOLD)
 			var story=["Elara potrzebuje materiałów na odbudowę domów.","Ślady wilka prowadzą w głąb doliny.","Strażnik Otchłani blokuje drogę na północ.","Król Zimy więzi posłańców z przełęczy.","Nyra odkryła źródło klątwy w popielnych ruinach.","Pradawna klątwa została przełamana."]
@@ -576,11 +743,38 @@ func draw_modal():
 				button("questnpc",Rect2(340,505,485,55),"Przyjmij zadanie" if state.sidequests[state.region]==0 else "Odbierz nagrodę" if state.side_ready(state.region) else "Wróć po wykonaniu",state.sidequests[state.region]==0 or (state.sidequests[state.region]==1 and state.side_ready(state.region)),true)
 			else:
 				button("npc",Rect2(340,505,485,55),"Idź do NPC",state.battle<0,true)
-			txt("Po przyjęciu wykonaj cele i wróć do postaci po nagrodę.",Vector2(234,643),17)
+			txt("Po przyjęciu wykonaj cele i wróć do postaci po nagrodę.",Vector2(234,623),17)
+			txt("Fioletowe punkty na minimapie to odkrycia: dotknij ruin lub obozu.",Vector2(234,656),16,Color("#c8b3ed"))
+		"discovery":
+			var d:Dictionary=Campaign.DISCOVERIES[selected_discovery]
+			heading(d.name,Vector2(214,161),26,GOLD)
+			frame_arch(Rect2(214,207,265,366),Color("#28232e"),Color("#a48a61"))
+			art(LANDMARK_ART,int(d.art),Vector2(347,490),2.65)
+			heading_center("Odkrycie",Rect2(230,511,234,35),19,GOLD)
+			txt("Ślady dawnego królestwa",Vector2(518,239),20,GOLD)
+			# Wrap at words manually for all screen sizes.
+			var line:String=""
+			var y:float=289
+			for word in String(d.lore).split(" "):
+				var next=line+" "+word if not line.is_empty() else word
+				if font.get_string_size(next,HORIZONTAL_ALIGNMENT_LEFT,-1,19).x>520:
+					txt(line,Vector2(518,y),19)
+					y+=31
+					line=word
+				else:line=next
+			if not line.is_empty():txt(line,Vector2(518,y),19)
+			heading("Nagroda",Vector2(518,407),21,GOLD)
+			var reward:Array=d.reward
+			var detail:Array=[]
+			for k in 5:
+				if reward[k]>0:detail.append(str(reward[k])+" "+["złota","drewna","kamienia","EXP","pkt talentu"][k])
+			txt(" · ".join(detail),Vector2(518,441),16,PAPER)
+			button("claim:"+str(selected_discovery),Rect2(518,493,524,65),"Już zbadano" if state.discovered.has(selected_discovery) else "Zbadaj miejsce",not state.discovered.has(selected_discovery),true)
+			txt("Odkrycia są jednorazowe i zapisują się w kronice.",Vector2(518,602),16,Color("#c2b49d"))
 		"help":
-			txt("Jak grać",Vector2(234,167),32,GOLD)
+			heading("Jak grać",Vector2(234,167),29,GOLD)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Mapa świata odblokowuje krainy. Kronika zawiera zadania NPC.","Wersja 0.4.0-alpha • Dark fantasy"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Mapa świata odblokowuje krainy. Kronika zawiera zadania NPC.","Wersja 0.5.0-alpha • Kroniki Doliny"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking)
 			if not update_url.is_empty(): button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)
@@ -606,6 +800,7 @@ func _input(event):
 	if modal!="" or state.battle>=0 or p.y<90 or p.y>640:return
 	if Rect2(22,108,352,107).has_point(p) or Rect2(1100,105,158,158).has_point(p): return
 	approaching_npc=false
+	approaching_discovery=-1
 	target=uniso(p).clamp(Vector2.ONE,Vector2(23,23))
 
 func action(id:String):
@@ -630,6 +825,7 @@ func action(id:String):
 		"pageprev": roster_page=maxi(0,roster_page-1)
 		"pagenext": roster_page=mini(floori((Campaign.HEROES.size()-1)/6.0),roster_page+1)
 		"npc":
+			approaching_discovery=-1
 			if state.position.distance_to(Campaign.NPC_POS)<=1.45:
 				modal="npc"
 			else:
@@ -644,6 +840,7 @@ func action(id:String):
 		"home":
 			state.travel(0)
 			approaching_npc=false
+			approaching_discovery=-1
 			target=state.position
 			center_camera()
 			save_game()
@@ -666,8 +863,25 @@ func action(id:String):
 					if ok:
 						modal=""
 						approaching_npc=false
+						approaching_discovery=-1
 						target=state.position
 						center_camera()
+				"poi":
+					if i<0 or i>=Campaign.DISCOVERIES.size() or Campaign.discovery_region(i)!=state.region or state.battle>=0:return
+					selected_discovery=i
+					approaching_npc=false
+					var pos:Vector2=Campaign.point(Campaign.DISCOVERIES[i].pos)
+					if state.position.distance_to(pos)<=1.5:
+						modal="discovery"
+						target=state.position
+					else:
+						modal=""
+						approaching_discovery=i
+						target=pos
+					return
+				"claim":
+					ok=state.discover(i)
+					if ok:tell("Odkryto: "+Campaign.DISCOVERIES[i].name)
 				"detail":
 					selected_hero=i
 					modal="hero"

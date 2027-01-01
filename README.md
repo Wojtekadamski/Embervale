@@ -2,6 +2,15 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki wektorowe i fabuła — bez cudzych assetów.
 
+## 0.5.0-alpha — Kroniki Doliny
+
+- Autorski RPG HUD: emblemat królestwa, ikonograficzne zasoby, okrągłe medaliony drużyny i głównych akcji, kompas-minimapa, ozdobne ramy, Cinzel w nagłówkach; czytelny tekst polski.
+- Gęstsza, bardziej naturalna mapa: kręte ścieżki, lasy, skały, płoty, ruiny, obozy i dodatkowe dekoracje również za granicami dostępnego terenu. Nie są dodatkowymi przeszkodami mechanicznymi.
+- 12 faktycznie interaktywnych odkryć (4 na region): kaplice, porzucone wozy, strażnice, studnie, runy, groby i schowki. Dotknięcie prowadzi drużynę do miejsca, otwiera okno z fragmentem fabuły i jednorazową nagrodą (surowce, EXP, talenty). Fioletowy punkt minimapy oznacza nieodkryte miejsce.
+- Migracja zapisów v1/v2→v3, zachowane wcześniejsze postępy, kampania, bohaterowie i badania.
+
+[Opis nowych atlasów i fontu](assets/world/README.md).
+
 ## 0.4.0-alpha — Dark fantasy
 
 - Nowe oryginalne sylwetki dziesięciu bohaterów, postaci NPC i gotyckich budynków: pociemniała stal, surowe skóry, czarne dachy i tkaniny, światła w oknach.
@@ -32,7 +41,7 @@ Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę druż
 - W Pomoc można ręcznie sprawdzić, czy na GitHubie pojawiło się nowsze wydanie APK. Instalacja aktualizacji pozostaje w gestii użytkownika.
 
 ## Sterowanie
-Dotknij ziemi, aby ruszyć drużynę. Podejdź do złotych znaczników, aby zbierać. Bohaterowie automatycznie walczą, gdy zbliżą się do przeciwnika. Z kroniki można podejść do NPC, przyjąć zadanie i odebrać nagrodę po spełnieniu celu. Kliknij Mapa świata, aby podróżować. Drużyna -> Rozwój i formacja otwiera kartę bohatera; Osada -> Akademia i badania pozwala kupować technologie. Na PC także WASD, strzałki i lewy analog kontrolera; dotykowy interfejs zachowany na Androidzie.
+Dotknij ziemi, aby ruszyć drużynę. Dotknij obiektu oznaczonego gwiazdą, aby odwiedzić i zbadać odkrycie. Fioletowe punkty na kompasie wskazują miejsca do odkrycia. Podejdź do złotych znaczników, aby zbierać. Bohaterowie automatycznie walczą, gdy zbliżą się do przeciwnika. Z kroniki można podejść do NPC, przyjąć zadanie i odebrać nagrodę po spełnieniu celu. Kliknij Mapa świata, aby podróżować. Drużyna -> Rozwój i formacja otwiera kartę bohatera; Osada -> Akademia i badania pozwala kupować technologie. Na PC także WASD, strzałki i lewy analog kontrolera; dotykowy interfejs zachowany na Androidzie.
 
 ## Uruchomienie
 
@@ -49,6 +58,7 @@ Dotknij ziemi, aby ruszyć drużynę. Podejdź do złotych znaczników, aby zbie
 godot --headless --editor --import --quit
 godot --headless --script tests/campaign_test.gd
 godot --headless --script tests/progression_test.gd
+godot --headless --script tests/discovery_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
 ```

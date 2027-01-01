@@ -123,5 +123,22 @@ func run():
 	await process_frame
 	await process_frame
 	await snap("world")
+	var p=game.iso(game.state.point(game.state.DISCOVERIES[0].pos))+Vector2(0,-40)
+	await tap(p.x,p.y)
+	if game.approaching_discovery!=0:
+		fail("discovery landmark click")
+		return
+	game.state.position=game.state.point(game.state.DISCOVERIES[0].pos)
+	await process_frame
+	await process_frame
+	if game.modal!="discovery":
+		fail("arrival did not open discovery")
+		return
+	await snap("discovery")
+	var gold_before:int=game.state.gold
+	await tap(800,520)
+	if not game.state.discovered.has(0) or game.state.gold!=gold_before+15:
+		fail("discovery reward button")
+		return
 	print("EMBER_UI_PASS")
 	quit()

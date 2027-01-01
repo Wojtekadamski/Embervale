@@ -1,6 +1,6 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 2
+const VERSION = 3
 const HEROES = [
 	{"name":"Alden","role":"Strażnik","hp":156,"atk":17,"def":7,"cost":0,"color":"c49567","skill":"Tarcza — osłania drużynę","talent":"Bastion","passive":"Silniejsza tarcza","region":0},
 	{"name":"Liora","role":"Łuczniczka","hp":98,"atk":25,"def":2,"cost":0,"color":"71b58d","skill":"Strzał — trafienie krytyczne","talent":"Celność","passive":"Mocniejszy krytyk","region":0},
@@ -58,6 +58,20 @@ const RESOURCES = [
 	{"pos":[12,15],"type":"wood","amount":65},{"pos":[17,12],"type":"stone","amount":75},
 	{"pos":[20,9],"type":"gold","amount":130},{"pos":[20,22],"type":"stone","amount":90}
 ]
+const DISCOVERIES=[
+	{"name":"Kaplica ostatniej iskry","pos":[7,5],"art":2,"lore":"W niszy wciąż płonie świeca. Wyryte słowa opisują pierwszych strażników doliny.","reward":[15,0,0,15,1]},
+	{"name":"Porzucony wóz","pos":[11,10],"art":3,"lore":"Kupcy uszli do warowni. W zamkniętym kufrze zostawili trochę zapasów.","reward":[25,15,8,0,0]},
+	{"name":"Strażnica bez imienia","pos":[18,13],"art":1,"lore":"W ruinach wieży znajduje się starożytny rozkaz obrony Doliny Żaru.","reward":[20,0,20,25,0]},
+	{"name":"Studnia pamięci","pos":[21,5],"art":11,"lore":"Woda jest gorzka, ale na dnie błyszczy miedziany medalion.","reward":[35,0,0,15,0]},
+	{"name":"Kamień północnego wiatru","pos":[6,4],"art":5,"lore":"Runy pokryte szronem budzą wspomnienie dawnej potęgi Króla Zimy.","reward":[20,0,0,25,1]},
+	{"name":"Obóz zaginionej wyprawy","pos":[10,10],"art":6,"lore":"Zostały tylko namioty, ślady stóp i skrzynie pełne żywności oraz drewna.","reward":[35,25,15,0,0]},
+	{"name":"Brama srebrnych ruin","pos":[18,13],"art":0,"lore":"Kamienna arkada prowadziła niegdyś do podziemnego królestwa.","reward":[25,0,30,35,0]},
+	{"name":"Zamarznięty schowek","pos":[21,6],"art":7,"lore":"Srebrne skrzynie leżały pod lodem. Ukryto w nich resztki królewskiego skarbca.","reward":[55,0,10,15,0]},
+	{"name":"Cmentarz popielnych","pos":[6,4],"art":4,"lore":"Na nagrobkach widnieją nazwiska tych, którzy powstrzymali pierwszą pożogę.","reward":[25,0,0,35,1]},
+	{"name":"Skład ostatnich obrońców","pos":[10,10],"art":7,"lore":"Pod osmalonym płótnem zachowały się materiały do odbudowy osady.","reward":[50,35,25,0,0]},
+	{"name":"Monolit złamanego przymierza","pos":[18,13],"art":5,"lore":"Pęknięte runy zdradzają, kto pozwolił Władcy Popiołu przedostać się do królestwa.","reward":[40,0,20,45,1]},
+	{"name":"Spalona kaplica","pos":[21,7],"art":0,"lore":"Wśród zwęglonych murów ukryto ostatnie relikty pradawnego zakonu.","reward":[65,10,25,35,0]}
+]
 const NPC_POS=Vector2(5,3)
 var gold:int=65
 var wood:int=25
@@ -74,6 +88,7 @@ var points:int=0
 var research:Array=[0,0,0]
 var defeated:Array=[]
 var gathered:Array=[]
+var discovered:Array=[]
 var position:Vector2=Vector2(4,4)
 var hp:Array=[]
 var quest:int=0
@@ -109,6 +124,8 @@ static func enemy_region(i:int)->int:
 	return floori(i/4.0)
 static func resource_region(i:int)->int:
 	return floori(i/8.0)
+static func discovery_region(i:int)->int:
+	return floori(i/4.0)
 
 func highest_region()->int:
 	if defeated.has(7) and defeated.has(3): return 2
@@ -261,13 +278,9 @@ func fight_round()->String:
 	if enemy_hp==0:
 		defeated.append(battle)
 		gold+=int(e.gold)
-		xp+=int(e.xp)
 		battle=-1
 		var lv_before:int=level
-		while xp>=level*45:
-			xp-=level*45
-			level+=1
-			points+=2
+		gain_xp(int(e.xp))
 		heal()
 		advance_quest()
 		result="Zwycięstwo! +%d złota, +%d EXP"%[e.gold,e.xp]
@@ -354,8 +367,29 @@ func interact_npc()->int:
 		return 2
 	return 0
 
+func gain_xp(amount:int):
+	xp+=amount
+	while xp>=level*45:
+		xp-=level*45
+		level+=1
+		points+=2
+
+func discover(i:int)->bool:
+	if i<0 or i>=DISCOVERIES.size() or discovery_region(i)!=region or battle>=0 or discovered.has(i):return false
+	if position.distance_to(point(DISCOVERIES[i].pos))>1.5:return false
+	var reward:Array=DISCOVERIES[i].reward
+	gold+=int(reward[0])
+	wood+=int(reward[1])
+	stone+=int(reward[2])
+	var before:int=level
+	gain_xp(int(reward[3]))
+	points+=int(reward[4])
+	if level>before:heal()
+	discovered.append(i)
+	return true
+
 func snapshot()->Dictionary:
-	return {"version":VERSION,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -384,6 +418,9 @@ func restore(original:Dictionary)->bool:
 		data.research=[0,0,0]
 		data.region=0
 		data.sidequests=[0,0,0]
+		data.version=2
+	if data.get("version")==2:
+		data.discovered=[]
 		data.version=VERSION
 	if data.get("version")!=VERSION:return false
 	for key in ["gold","wood","stone","xp","points"]:
@@ -393,12 +430,12 @@ func restore(original:Dictionary)->bool:
 	for item in data.pos:
 		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or item<0 or item>24:return false
 	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),3,0,2):return false
-	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()]]:
+	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()]]:
 		if not valid_ids(data.get(entry[0]),entry[1],entry[2]):return false
 	if data.party.is_empty() or not data.party.all(func(i):return data.owned.has(i)):return false
 	var normalized_defeated:Array=data.defeated.map(func(n):return int(n))
 	var unlocked:int=2 if normalized_defeated.has(7) and normalized_defeated.has(3) else 1 if normalized_defeated.has(3) else 0
-	if data.region>unlocked:return false
+	if data.region>unlocked or data.discovered.any(func(i):return discovery_region(int(i))>unlocked):return false
 	gold=int(data.gold)
 	wood=int(data.wood)
 	stone=int(data.stone)
@@ -416,6 +453,7 @@ func restore(original:Dictionary)->bool:
 	owned=data.owned.map(func(n):return int(n))
 	defeated=data.defeated.map(func(n):return int(n))
 	gathered=data.gathered.map(func(n):return int(n))
+	discovered=data.discovered.map(func(n):return int(n))
 	sidequests=data.sidequests.map(func(n):return int(n))
 	position=point(data.pos)
 	battle=-1
