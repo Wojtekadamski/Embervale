@@ -2,6 +2,16 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 0.9.0-alpha — Zatopiona korona
+
+Kampania oryginalnego świata rozpisana na cztery akty: **Ostatnia iskra**, **Korona z lodu**, **Zdradzone przymierze** i **Zatopiona korona**. W kronice wybierz Fabułę lub podejdź do regionalnego NPC. Każdy dialog oferuje dwie trwałe decyzje, które zmieniają cel i nagrodę. Pierwsze dwa dodatkowe wątki nie blokują wcześniejszych zapisów ani podróży; ukończenie Aktu III u Nyry otwiera nową krainę i wpływa na pancerz lub siłę jej finałowego bossa. W Akcie IV zdecyduj, co stanie się z koroną.
+
+- Czwarta, grywalna kraina 25×25: Zatopione Królestwo, nowa przewoźniczka Selene, cztery odkrycia, osiem złóż, trzej strażnicy i Królowa Topielisk. Ostatni boss wymaga decyzji oraz pokonania trzech straży; naprzemiennie wysysa HP i wywołuje falę obszarową.
+- Dwa zakończenia, różne cele epilogu, jednorazowe nagrody i trwałe wybory. Odkrycia uzupełniają historię klątwy; główny wątek jest powiązany z eksploracją, walką i zasobami osady.
+- Nowe oryginalne grafiki mokradeł: 12 sprite'ów (czterech przeciwników, cztery miejsca, NPC, wierzba, skały, chata), 16 kafelków, mroczna zielono-turkusowa mgła. [Atlas i proces](assets/story/README.md).
+- Migracja save v1–5 do v6, stare trzy lochy i ekonomia zachowane. Gracze po poprzednim finale mogą wrócić do Nyry i ukończyć nowy wątek, bez restartu kampanii.
+- Testy obu ścieżek przez wszystkie 16 walk w czterech krainach z rzeczywistą ekonomią, wyników wyboru, migracji z poprzedniego finału i dotykowego wejścia do nowego regionu.
+
 ## 0.8.0-alpha — Rozbudowa osady
 
 - Trzy nowe budynki rozbudowywane do poziomu 3: Targowisko (handel i rabaty), Warsztat run (receptury i szybsza produkcja) oraz Magazyn (dodatkowy dochód drewna/kamienia i miejsca w kolejce). Budynki pojawiają się na mapie osady po budowie. Twierdza ogranicza ich poziom.
@@ -91,6 +101,7 @@ godot --headless --script tests/discovery_test.gd
 godot --headless --script tests/loot_dungeon_test.gd
 godot --headless --script tests/combat_test.gd
 godot --headless --script tests/economy_test.gd
+godot --headless --script tests/story_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
 ```
@@ -104,7 +115,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 4. [x] Lochy z osobnymi mapami, łupy o rzadkościach i przedmioty z cechami (0.6.0).
 5. [x] Aktywne umiejętności, statusy, synergie i efekty walki (0.7.0).
 6. [x] Rozbudowa osady, gospodarka, handel i produkcja (0.8.0).
-7. [ ] Zadania losowe i rozgałęziona fabuła.
+7. [x] Cztery akty, rozgałęziona fabuła, nowy region i dwa zakończenia (0.9.0).
 8. [ ] Podpisane wydania APK ze stałym kluczem i mechanizmem pobierania aktualizacji.
 9. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 

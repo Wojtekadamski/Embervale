@@ -21,4 +21,4 @@ const ITEMS=[
 	{"name":"Krwawy kamień","slot":2,"rarity":2,"atk":8,"hp":12,"def":0,"effect":"leech","power":5,"desc":"Każdy atak przywraca do 5 HP","value":52},
 	{"name":"Relikwia Słońca","slot":2,"rarity":3,"atk":12,"hp":35,"def":4,"effect":"healing","power":12,"desc":"+12 do umiejętności leczenia","value":110}
 ]
-const WORLD_DROPS=[0,6,7,8,1,13,4,9,3,14,10,5]
+const WORLD_DROPS=[0,6,7,8,1,13,4,9,3,14,10,5,12,8,13,15]

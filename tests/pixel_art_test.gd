@@ -9,7 +9,7 @@ func check(ok:bool,msg:String):
 		printerr("FAIL: "+msg)
 
 func _initialize():
-	for name in ["pixel/heroes","pixel/enemies","pixel/objects","dark/heroes","dark/objects","world/landmarks","world/icons","loot/dungeon_enemies"]:
+	for name in ["pixel/heroes","pixel/enemies","pixel/objects","dark/heroes","dark/objects","world/landmarks","world/icons","loot/dungeon_enemies","story/marsh"]:
 		var tex=load("res://assets/"+name+".png") as Texture2D
 		check(tex!=null,name+" loaded")
 		if tex==null:continue
@@ -49,6 +49,13 @@ func _initialize():
 			var bounds=cell.get_used_rect()
 			check(bounds.size.x>=13 and bounds.size.y>=20,"loot icon "+str(i))
 			check(bounds.end.y==96 and bounds.position.x>0 and bounds.end.x<96,"loot padding "+str(i))
+	var swamp=load("res://assets/story/terrain.png") as Texture2D
+	check(swamp!=null and swamp.get_size()==Vector2(240,120),"marsh terrain atlas")
+	if swamp!=null:
+		var img:Image=swamp.get_image()
+		for i in range(16):
+			var cell=img.get_region(Rect2i(i%4*60,floori(i/4.0)*30,60,30))
+			check(cell.get_pixel(30,15).a>.99 and cell.get_pixel(0,0).a==0.0,"marsh diamond "+str(i))
 	var title_font=load("res://assets/fonts/Cinzel.ttf") as Font
 	check(title_font!=null,"Cinzel heading font loaded")
 	if title_font!=null:

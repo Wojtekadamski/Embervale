@@ -1,5 +1,8 @@
 extends Node2D
 const Campaign=preload("res://scripts/campaign.gd")
+const Story=preload("res://scripts/story_data.gd")
+const MARSH:Texture2D=preload("res://assets/story/marsh.png")
+const MARSH_TERRAIN:Texture2D=preload("res://assets/story/terrain.png")
 const Skills=preload("res://scripts/skill_data.gd")
 const Economy=preload("res://scripts/economy_data.gd")
 const Loot=preload("res://scripts/loot_data.gd")
@@ -22,7 +25,7 @@ const LANDMARK_ART:Texture2D=preload("res://assets/world/landmarks.png")
 const ICON_ART:Texture2D=preload("res://assets/world/icons.png")
 const HEADING:Font=preload("res://assets/fonts/Cinzel.ttf")
 const CELL=96
-const ENEMY_HEIGHTS=[40,48,53,64,43,54,54,64,45,56,52,68]
+const ENEMY_HEIGHTS=[40,48,53,64,43,54,54,64,45,56,52,68,50,55,61,72]
 const N=25
 const TILE=Vector2(58,29)
 const CENTER=Vector2(640,412)
@@ -50,8 +53,8 @@ var hero_facing:float=1.0
 var is_walking:bool=false
 var world_labels:Array=[]
 var actor_bounds:Array=[]
-var decorations:Array=[[],[],[]]
-var path_tiles:Array=[{}, {}, {}]
+var decorations:Array=[[],[],[],[]]
+var path_tiles:Array=[{}, {}, {}, {}]
 var approaching_discovery:int=-1
 var selected_discovery:int=-1
 var selected_slot:int=0
@@ -67,7 +70,8 @@ var dungeon_path:Array=[]
 const ROUTES=[
 	[Vector2(3,4),Vector2(6,4.3),Vector2(9,7),Vector2(11,10),Vector2(14,9.2),Vector2(16,12),Vector2(16,17),Vector2(22,17)],
 	[Vector2(3,4),Vector2(6,4),Vector2(9,5),Vector2(10,10),Vector2(14,11),Vector2(15,14),Vector2(17,18),Vector2(22,17)],
-	[Vector2(3,4),Vector2(6,4),Vector2(8,8),Vector2(10,10),Vector2(14,7),Vector2(17,13),Vector2(17,17),Vector2(22,20)]
+	[Vector2(3,4),Vector2(6,4),Vector2(8,8),Vector2(10,10),Vector2(14,7),Vector2(17,13),Vector2(17,17),Vector2(22,20)],
+	[Vector2(3,4),Vector2(6,4),Vector2(9,7),Vector2(11,11),Vector2(14,9),Vector2(17,15),Vector2(22,19)]
 ]
 
 func _ready():
@@ -366,8 +370,9 @@ func terrain_kind(x:int,y:int,r:int)->int:
 
 func build_decorations():
 	var houses=[Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)]
-	for r in range(3):
-		var reserved:Array=[Vector2(4,4),Campaign.NPC_POS,Vector2(3,2),Campaign.point(Dungeon.MAPS[r].entry)]
+	for r in range(Campaign.REGIONS.size()):
+		var reserved:Array=[Vector2(4,4),Campaign.NPC_POS,Vector2(3,2)]
+		if r<Dungeon.MAPS.size():reserved.append(Campaign.point(Dungeon.MAPS[r].entry))
 		if r==0:reserved.append_array(houses)
 		for i in range(r*8,r*8+8):reserved.append(Campaign.point(Campaign.RESOURCES[i].pos))
 		for i in range(r*4,r*4+4):
@@ -397,9 +402,9 @@ func grass_cell(x:int,y:int):
 	if p.x<-65 or p.x>1345 or p.y<-90 or p.y>890:return
 	var h:int=posmod(x*7919+y*6323+x*y*113,29)
 	var kind:int=terrain_kind(x,y,state.region)
-	var src=Rect2((h%4)*60,(state.region*4+kind)*30,60,30)
+	var src=Rect2((h%4)*60,((0 if state.region==3 else state.region*4)+kind)*30,60,30)
 	var outside:bool=x<1 or y<1 or x>23 or y>23
-	draw_texture_rect_region(TERRAIN_ART,Rect2(p-Vector2(60,30),Vector2(120,60)),src,Color("#b7c1c6") if outside else Color.WHITE)
+	draw_texture_rect_region(MARSH_TERRAIN if state.region==3 else TERRAIN_ART,Rect2(p-Vector2(60,30),Vector2(120,60)),src,Color("#b7c1c6") if outside else Color.WHITE)
 
 func art(tex:Texture2D,id:int,p:Vector2,scale:float=1.5,flip:float=1.0,tint:Color=Color.WHITE):
 	var src=Rect2((id%4)*CELL,floori(id/4.0)*CELL,CELL,CELL)
@@ -414,7 +419,7 @@ func shadow(p:Vector2,radius:float):
 	draw_set_transform(Vector2.ZERO)
 
 func ambient_color()->Color:
-	return [Color("#f9e9d8"),Color("#d9e8fc"),Color("#f7d8cb")][state.region]
+	return [Color("#f9e9d8"),Color("#d9e8fc"),Color("#f7d8cb"),Color("#c1d9ce")][state.region]
 
 func glow(p:Vector2,radius:float,color:Color):
 	var size=Vector2(radius*2,radius*0.88)
@@ -438,7 +443,7 @@ func torch(p:Vector2):
 
 func atmosphere(front:bool):
 	# Fog remains translucent and behind UI, with region-specific tint.
-	var fog:Color=[Color(0.65,0.78,0.82,0.62),Color(0.75,0.86,1.0,0.85),Color(0.88,0.55,0.48,0.42)][state.region]
+	var fog:Color=[Color(0.65,0.78,0.82,0.62),Color(0.75,0.86,1.0,0.85),Color(0.88,0.55,0.48,0.42),Color(.52,.78,.70,.70)][state.region]
 	if front:
 		draw_texture_rect(MIST_ART,Rect2(-80+sin(clock*.18)*100,480,810,165),false,Color(fog,0.33))
 		draw_texture_rect(MIST_ART,Rect2(490+cos(clock*.19)*90,350,760,140),false,Color(fog,0.28))
@@ -473,11 +478,11 @@ func draw_world_labels():
 
 func tree(p:Vector2,k:int=0):
 	shadow(p,28)
-	art(OBJECT_ART,6+state.region,p,1.52,1.0,ambient_color())
+	art(MARSH if state.region==3 else OBJECT_ART,9 if state.region==3 else 6+state.region,p,1.52,1.0,ambient_color())
 
 func rock(p:Vector2):
 	shadow(p,19)
-	art(OBJECT_ART,10 if state.region==1 else 9,p,1.45,1.0,ambient_color())
+	art(MARSH if state.region==3 else OBJECT_ART,10 if state.region in [1,3] else 9,p,1.45,1.0,ambient_color())
 
 func house(p:Vector2,i:int):
 	var scale_f:float=1.65+0.07*float(state.building_levels[i]-1)
@@ -505,11 +510,11 @@ func unit(p:Vector2,i:int,bob:float=0.0,enemy:bool=false,multiplier:float=1.0,fl
 	var pos:Vector2=p+Vector2(0,roundf(bob))
 	shadow(p,22*multiplier if not enemy else 28*multiplier)
 	var tint:Color=Color("#c1bec7") if enemy else ambient_color() if multiplier==1.0 else Color.WHITE
-	art(ENEMY_ART if enemy else HERO_ART,i,pos,scale_f,flip,tint)
+	art(MARSH if enemy and i>=12 else ENEMY_ART if enemy else HERO_ART,i-12 if enemy and i>=12 else i,pos,scale_f,flip,tint)
 
 func npc_art(p:Vector2,r:int):
 	shadow(p,18)
-	art(HERO_ART,10 if r==0 else 11 if r==1 else 2,p,1.6,1.0,ambient_color() if r!=2 else Color("#c9b9ee"))
+	art(MARSH if r==3 else HERO_ART,8 if r==3 else 10 if r==0 else 11 if r==1 else 2,p,1.6,1.0,ambient_color() if r!=2 else Color("#c9b9ee"))
 
 func effect(p:Vector2,enemy_id:int):
 	# A brief pixelated impact star, slash and orange/blue magical motes.
@@ -544,7 +549,7 @@ func _draw():
 	if state.dungeon>=0:
 		draw_dungeon_world()
 		return
-	draw_rect(Rect2(0,0,1280,800),[Color("#1c2933"),Color("#2a3948"),Color("#332a32")][state.region])
+	draw_rect(Rect2(0,0,1280,800),[Color("#1c2933"),Color("#2a3948"),Color("#332a32"),Color("#1a3030")][state.region])
 	var left:int=floori(camera.x)-13
 	var top:int=floori(camera.y)-13
 	for d in range(53):
@@ -564,8 +569,9 @@ func _draw():
 		if q.x>-140 and q.x<1420 and q.y>-100 and q.y<940:objects.append(prop)
 	for i in range(state.region*4,state.region*4+4):
 		objects.append({"p":Campaign.point(Campaign.DISCOVERIES[i].pos),"kind":"landmark","i":i})
-	objects.append({"p":Campaign.point(Dungeon.MAPS[state.region].entry),"kind":"gate","i":state.region})
-	glow(iso(Campaign.point(Dungeon.MAPS[state.region].entry)),64,Color(.55,.38,.95,.40))
+	if state.region<Dungeon.MAPS.size():
+		objects.append({"p":Campaign.point(Dungeon.MAPS[state.region].entry),"kind":"gate","i":state.region})
+		glow(iso(Campaign.point(Dungeon.MAPS[state.region].entry)),64,Color(.55,.38,.95,.40))
 	var houses=[Vector2(3,2),Vector2(2,6),Vector2(6,2),Vector2(6,5),Vector2(3,8)]
 	if state.region==0:
 		for i in Economy.VILLAGERS.size():objects.append({"p":Campaign.point(Economy.VILLAGERS[i].pos),"kind":"villager","i":i})
@@ -603,7 +609,7 @@ func _draw():
 			"tree": tree(p)
 			"decor":
 				shadow(p,23)
-				art(LANDMARK_ART,i,p,1.12,1.0,ambient_color())
+				art(MARSH if state.region==3 else LANDMARK_ART,10 if state.region==3 else i,p,1.12,1.0,ambient_color())
 			"gate":
 				shadow(p,32)
 				art(LANDMARK_ART,0,p,1.50,1.0,Color("#d4c2ed"))
@@ -614,7 +620,7 @@ func _draw():
 			"landmark":
 				var d:Dictionary=Campaign.DISCOVERIES[i]
 				shadow(p,34)
-				art(LANDMARK_ART,int(d.art),p,1.55)
+				art(MARSH if state.region==3 else LANDMARK_ART,int(d.art),p,1.55)
 				if not state.discovered.has(i):
 					var marker:Vector2=p+Vector2(0,-115+roundf(sin(clock*3)*3))
 					medallion(marker,14,true)
@@ -639,14 +645,14 @@ func _draw():
 				add_label(Economy.FACILITIES[i].name+" "+str(state.facilities[i]),Rect2(p+Vector2(-80,15),Vector2(160,28)),Color("#25232b"),GOLD,13,true)
 			"camp":
 				shadow(p,38)
-				art(OBJECT_ART,5,p,1.65,1.0,ambient_color())
+				art(MARSH if state.region==3 else OBJECT_ART,11 if state.region==3 else 5,p,1.65,1.0,ambient_color())
 			"npc":
 				npc_art(p,state.region)
 				var mark=Rect2(p+Vector2(-80,-132),Vector2(160,28))
 				add_label(Campaign.REGIONS[state.region].npc,mark,Color("#513a28"),GOLD,13)
 				var marker:Vector2=p+Vector2(0,-101+roundf(sin(clock*3)*3))
 				shape(marker,Vector2(11,11),GOLD)
-				centered("!" if state.sidequests[state.region]<2 else "✓",Rect2(marker-Vector2(10,10),Vector2(20,20)),16,INK)
+				centered("!" if state.sidequests[state.region]<2 or state.act_claimed[state.region]==0 else "✓",Rect2(marker-Vector2(10,10),Vector2(20,20)),16,INK)
 				if state.battle<0:buttons.append({"id":"npc","rect":Rect2(p+Vector2(-55,-108),Vector2(110,112))})
 			"resource":
 				var r:Dictionary=Campaign.RESOURCES[i]
@@ -679,7 +685,12 @@ func _draw():
 				var h:float=float(ENEMY_HEIGHTS[i])*1.55
 				hpbar(p+Vector2(-30,-h-8),60,float(state.enemy_hp)/e.hp if state.battle==i else 1,Color("#e57c73"))
 				var r=Rect2(p+Vector2(-88,-h-36),Vector2(176,23))
-				add_label(e.name,r,Color("#482931"),Color("#c28b77"),13)
+				var enemy_label:String=e.name
+				if i==15 and (state.act_choices[3]<0 or not [12,13,14].all(func(n):return state.defeated.has(n))):
+					enemy_label="Królowa • zamknięta"
+					if state.position.distance_to(Campaign.point(e.pos))<2.0:
+						add_label("Selene + 3 straże",Rect2(p+Vector2(-94,-h-60),Vector2(188,22)),Color("#342a40"),GOLD,12)
+				add_label(enemy_label,r,Color("#482931"),Color("#c28b77"),13)
 	atmosphere(true)
 	draw_world_labels()
 	draw_hud()
@@ -820,9 +831,14 @@ func draw_hud():
 	var quest_rect=Rect2(22,108,352,107)
 	box(quest_rect,Color("#352b2d"),Color("#a48a61"),22)
 	icon(8,Vector2(52,142),1.0)
-	heading("LOCH  "+str(state.dungeon_defeated.filter(func(n):return Dungeon.enemy_dungeon(n)==state.dungeon).size())+"/4" if state.dungeon>=0 else "KRONIKA  "+str(state.quest+1 if state.quest<5 else 5)+"/5",Vector2(83,138),17,GOLD)
-	var quests=["Zbierz dwa złoża w dolinie.","Pokonaj leśnego wilka.","Zniszcz Strażnika Otchłani.","Pokonaj Króla Zimy.","Pokonaj Władcę Popiołu.","Królestwo odzyskało spokój!"]
-	txt("Loch ukończony!" if state.dungeon>=0 and state.dungeon_cleared(state.dungeon) else "Pokonaj strażników i bossa." if state.dungeon>=0 else quests[state.quest],Vector2(42,172),18)
+	heading("LOCH  "+str(state.dungeon_defeated.filter(func(n):return Dungeon.enemy_dungeon(n)==state.dungeon).size())+"/4" if state.dungeon>=0 else "AKT  "+str(state.region+1)+"/4",Vector2(83,138),17,GOLD)
+	var quests=["Zbierz dwa złoża w dolinie.","Pokonaj leśnego wilka.","Zniszcz Strażnika Otchłani.","Pokonaj Króla Zimy.","Pokonaj Władcę Popiołu.","Odkryj drogę do Zatopionych.","Królowa pokonana — wróć do Selene."]
+	var objective:String=quests[state.quest]
+	if state.dungeon<0:
+		if state.act_claimed[state.region]>0:objective="Rozdział ukończony"
+		elif state.act_choices[state.region]>=0:objective="Zadanie: "+("wróć do NPC" if state.act_ready(state.region) else "sprawdź kronikę")
+		elif state.region==3:objective="Porozmawiaj z Selene."
+	txt("Loch ukończony!" if state.dungeon>=0 and state.dungeon_cleared(state.dungeon) else "Pokonaj strażników i bossa." if state.dungeon>=0 else objective,Vector2(42,172),18)
 	txt("Skrzynie "+str(state.dungeon_chests.filter(func(i):return Dungeon.chest_dungeon(i)==state.dungeon).size())+"/2  •  pułapki na planszy" if state.dungeon>=0 else "Odkrycia "+str(state.discovered.filter(func(i):return Campaign.discovery_region(i)==state.region).size())+"/4  •  dotknij kroniki",Vector2(42,197),14,Color("#c4b498"))
 	if state.battle<0 and state.dungeon<0:buttons.append({"id":"journal","rect":quest_rect})
 	if state.region==0 and state.dungeon<0 and state.battle<0:
@@ -843,7 +859,7 @@ func draw_hud():
 			if not state.defeated.has(i):draw_circle(map_point(Campaign.point(Campaign.ENEMIES[i].pos),center),3.7,Color("#d87370"))
 			if not state.discovered.has(i):shape(map_point(Campaign.point(Campaign.DISCOVERIES[i].pos),center),Vector2(3.5,3.5),Color("#c8b3ed"))
 		draw_circle(map_point(Campaign.NPC_POS,center),3.0,Color("#e9d291"))
-		shape(map_point(Campaign.point(Dungeon.MAPS[state.region].entry),center),Vector2(5,5),Color("#9a7ce8"))
+		if state.region<Dungeon.MAPS.size():shape(map_point(Campaign.point(Dungeon.MAPS[state.region].entry),center),Vector2(5,5),Color("#9a7ce8"))
 		draw_circle(map_point(state.position,center),4.5,Color("#b4ecd1"))
 	else:
 		var di:int=state.dungeon
@@ -1186,30 +1202,30 @@ func draw_modal():
 				button("study:"+str(i),Rect2(734,y+24,315,65),"%d zł / %d dr / %d kam"%c,state.gold>=c[0] and state.wood>=c[1] and state.stone>=c[2] and state.research[i]<4 and state.research[i]<state.building_levels[0],true)
 		"map":
 			heading("Mapa świata",Vector2(214,157),27,GOLD)
-			txt("Pokonaj regionalnego bossa, by otworzyć następną krainę.",Vector2(214,190),17)
+			txt("Pokonuj bossów; ukończenie Aktu III otwiera ostatnią krainę.",Vector2(214,190),17)
 			for i in Campaign.REGIONS.size():
 				var r:Dictionary=Campaign.REGIONS[i]
-				var x:float=212+i*288
-				var a:Color=[Color("#497b54"),Color("#6d9bb4"),Color("#b47159")][i]
+				var x:float=212+i*215
+				var a:Color=[Color("#497b54"),Color("#6d9bb4"),Color("#b47159"),Color("#487970")][i]
 				var unlocked:bool=i<=state.highest_region()
-				box(Rect2(x,217,274,417),Color("#2f2931"),a,14)
+				box(Rect2(x,217,204,417),Color("#2f2931"),a,14)
 				for k in range(5):
-					shape(Vector2(x+137,353+k*13),Vector2(115-k*11,47),a.darkened(k*.08))
+					shape(Vector2(x+102,353+k*13),Vector2(83-k*8,47),a.darkened(k*.08))
 				for k in 3:
-					var q=Vector2(x+65+k*72,325+(k%2)*26)
+					var q=Vector2(x+48+k*55,325+(k%2)*26)
 					poly([q+Vector2(-27,20),q+Vector2(0,-45),q+Vector2(26,20)],a.lightened(.3))
-				centered(r.name,Rect2(x+5,412,264,44),19,GOLD)
-				centered("Pokonani: "+str(state.defeated.filter(func(n):return Campaign.enemy_region(n)==i).size())+"/4",Rect2(x+7,466,260,32),17)
-				centered("Odblokowana" if unlocked else "Zablokowana",Rect2(x+7,500,260,32),17)
-				button("travel:"+str(i),Rect2(x+13,558,248,58),"Podróżuj" if unlocked else "Pokonaj bossa",unlocked,true)
+				centered(r.name,Rect2(x+3,412,198,44),15,GOLD)
+				centered("Pokonani: "+str(state.defeated.filter(func(n):return Campaign.enemy_region(n)==i).size())+"/4",Rect2(x+3,466,198,32),17)
+				centered("Odblokowana" if unlocked else "Zablokowana",Rect2(x+3,500,198,32),17)
+				button("travel:"+str(i),Rect2(x+9,558,186,58),"Podróżuj" if unlocked else "Zakończ akt III" if i==3 else "Pokonaj bossa",unlocked,true)
 		"journal","npc":
 			var r:Dictionary=Campaign.REGIONS[state.region]
 			heading("Kronika • "+r.name,Vector2(214,157),26,GOLD)
 			box(Rect2(213,200,850,122),Color("#302a34"),Color("#a88d62"),10)
 			txt("Główna historia",Vector2(232,230),20,GOLD)
-			var story=["Elara potrzebuje materiałów na odbudowę domów.","Ślady wilka prowadzą w głąb doliny.","Strażnik Otchłani blokuje drogę na północ.","Król Zimy więzi posłańców z przełęczy.","Nyra odkryła źródło klątwy w popielnych ruinach.","Pradawna klątwa została przełamana."]
+			var story=["Elara potrzebuje materiałów na odbudowę domów.","Ślady wilka prowadzą w głąb doliny.","Strażnik Otchłani blokuje drogę na północ.","Król Zimy więzi posłańców z przełęczy.","Nyra odkryła źródło klątwy w popielnych ruinach.","Nyra wie, jak odnaleźć zatopione królestwo.","Ostatnia bitwa dobiegła końca. Wróć do Selene."]
 			txt(story[state.quest],Vector2(232,266),19)
-			txt("Ukończono: "+str(state.quest)+"/5 etapów",Vector2(232,297),17)
+			txt("Ukończono: "+str(state.quest)+"/6 etapów",Vector2(232,297),17)
 			box(Rect2(213,342,850,239),Color("#302a34"),Color("#a88d62"),10)
 			npc_art(Vector2(272,467),state.region)
 			txt(r.npc+" • "+r.task,Vector2(340,383),23,GOLD)
@@ -1222,13 +1238,43 @@ func draw_modal():
 				button("questnpc",Rect2(340,505,485,55),"Przyjmij zadanie" if state.sidequests[state.region]==0 else "Odbierz nagrodę" if state.side_ready(state.region) else "Wróć po wykonaniu",state.sidequests[state.region]==0 or (state.sidequests[state.region]==1 and state.side_ready(state.region)),true)
 			else:
 				button("npc",Rect2(340,505,485,55),"Idź do NPC",state.battle<0,true)
-			txt("Po przyjęciu wykonaj cele i wróć do postaci po nagrodę.",Vector2(234,623),17)
-			txt("Fioletowe punkty na minimapie to odkrycia: dotknij ruin lub obozu.",Vector2(234,656),16,Color("#c8b3ed"))
+			button("story",Rect2(213,592,850,48),"Fabuła • "+Story.ACTS[state.region].name,true,true)
+			txt("Fioletowe punkty na minimapie to odkrycia: dotknij ruin lub obozu.",Vector2(234,667),16,Color("#c8b3ed"))
+		"story":
+			var act:Dictionary=Story.ACTS[state.region]
+			heading("Kampania • "+act.name,Vector2(214,157),26,GOLD)
+			npc_art(Vector2(315,433),state.region)
+			txt(act.intro[0],Vector2(423,218),19,GOLD)
+			txt(act.intro[1],Vector2(423,251),18)
+			var near:bool=state.near_story_npc()
+			if state.act_choices[state.region]<0:
+				for i in range(2):
+					var choice:Dictionary=act.choices[i]
+					var y:float=288+i*164
+					box(Rect2(423,y,643,152),Color("#322933"),GOLD,16)
+					txt(choice.label,Vector2(440,y+30),21,GOLD)
+					txt(choice.goal,Vector2(440,y+57),15)
+					txt(choice.consequence,Vector2(440,y+80),15,Color("#c3b6a2"))
+					button("actchoice:"+str(i),Rect2(440,y+98,610,44),"Wybierz" if near else "Podejdź do NPC",near,true)
+				if not near:button("npc",Rect2(214,622,194,61),"Idź do NPC",true,true)
+				centered("Wybór jest trwały. Obie ścieżki prowadzą dalej.",Rect2(423,626,643,48),16)
+			else:
+				var chosen:Dictionary=act.choices[state.act_choices[state.region]]
+				box(Rect2(423,285,643,275),Color("#322933"),GOLD,16)
+				heading(chosen.label,Vector2(445,323),23,GOLD)
+				txt(chosen.goal,Vector2(445,357),16)
+				txt(chosen.consequence,Vector2(445,400),16,Color("#c3b6a2"))
+				txt("Nagroda: %d zł • %d dr • %d kam • %d EXP • %d pkt"%chosen.reward,Vector2(445,446),15)
+				var done:bool=state.act_claimed[state.region]>0
+				button("actclaim",Rect2(445,483,599,56),"Zadanie ukończone" if done else "Odbierz nagrodę" if state.act_ready(state.region) and near else "Podejdź do NPC" if not near else "Wykonaj cel",not done and near and state.act_ready(state.region),true)
+				if not near:button("npc",Rect2(214,622,194,61),"Idź do NPC",true,true)
+				if state.region==3 and done:heading_center("Zakończenie: "+state.ending(),Rect2(423,588,643,55),19,GOLD)
+				elif state.region==2 and done:centered("Droga do Zatopionego Królestwa jest otwarta.",Rect2(423,588,643,55),18,GOLD)
 		"discovery":
 			var d:Dictionary=Campaign.DISCOVERIES[selected_discovery]
 			heading(d.name,Vector2(214,161),26,GOLD)
 			frame_arch(Rect2(214,207,265,366),Color("#28232e"),Color("#a48a61"))
-			art(LANDMARK_ART,int(d.art),Vector2(347,490),2.65)
+			art(MARSH if state.region==3 else LANDMARK_ART,int(d.art),Vector2(347,490),2.65)
 			heading_center("Odkrycie",Rect2(230,511,234,35),19,GOLD)
 			txt("Ślady dawnego królestwa",Vector2(518,239),20,GOLD)
 			# Wrap at words manually for all screen sizes.
@@ -1253,7 +1299,7 @@ func draw_modal():
 		"help":
 			heading("Jak grać",Vector2(234,167),29,GOLD)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 0.8.0-alpha • Gospodarka i osada"][j],Vector2(234,235+j*47),20)
+				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Modyfikuj formację i talenty w karcie bohatera.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 0.9.0-alpha • Cztery akty kampanii"][j],Vector2(234,235+j*47),20)
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking)
 			if not update_url.is_empty(): button("open_update",Rect2(838,585,225,62),"Otwórz wydanie",true,true)
@@ -1324,6 +1370,11 @@ func action(id:String):
 		"recipenext":recipe_page=mini(floori((Economy.ORDERS.size()-1)/3.0),recipe_page+1)
 		"map": modal="map"
 		"journal": modal="journal"
+		"story":modal="story"
+		"actclaim":
+			if state.claim_act():
+				tell("Zadanie fabularne ukończone!")
+				save_game()
 		"pageprev": roster_page=maxi(0,roster_page-1)
 		"pagenext": roster_page=mini(floori((Campaign.HEROES.size()-1)/6.0),roster_page+1)
 		"npc":
@@ -1375,6 +1426,7 @@ func action(id:String):
 						target=Campaign.point(Economy.VILLAGERS[i].pos)
 					return
 				"contract":ok=state.contract_interact(i)
+				"actchoice":ok=state.choose_act(i)
 				"cast":
 					state.queue_skill(i)
 					return
@@ -1396,7 +1448,7 @@ func action(id:String):
 					return
 				"gate":
 					approaching_villager=-1
-					if i!=state.region or state.dungeon>=0 or state.battle>=0:return
+					if i<0 or i>=Dungeon.MAPS.size() or i!=state.region or state.dungeon>=0 or state.battle>=0:return
 					selected_gate=i
 					approaching_npc=false
 					approaching_discovery=-1

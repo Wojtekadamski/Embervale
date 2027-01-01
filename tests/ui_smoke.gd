@@ -161,14 +161,14 @@ func run():
 		fail("world map button")
 		return
 	# Locked destination must not activate.
-	await tap(643,583)
+	await tap(529,583)
 	if game.state.region!=0:
 		fail("locked travel bypass")
 		return
 	game.state.defeated.append(3)
 	await process_frame
 	await process_frame
-	await tap(643,583)
+	await tap(529,583)
 	if game.state.region!=1 or game.modal!="":
 		fail("unlocked travel")
 		return
@@ -322,5 +322,73 @@ func run():
 	if game.state.dungeon!=-1:
 		fail("leave dungeon")
 		return
+	# Choose actual story branch through NPC dialogue, earn unlock and travel.
+	game.state.defeated.append_array([7,10,11])
+	game.state.quest=5
+	await process_frame
+	await process_frame
+	await tap(1170,294)
+	await tap(959,583)
+	if game.state.region!=0:
+		fail("locked final act")
+		return
+	await tap(744,583)
+	if game.state.region!=2:
+		fail("travel to Act III")
+		return
+	game.state.position=game.state.NPC_POS
+	game.target=game.state.position
+	game.camera=game.state.position
+	await process_frame
+	await process_frame
+	await tap(107,157)
+	await tap(700,615)
+	if game.modal!="story":
+		fail("story dialogue")
+		return
+	await snap("story")
+	await tap(743,405)
+	if game.state.act_choices[2]!=0:
+		fail("story decision touch")
+		return
+	await tap(745,512)
+	if game.state.act_claimed[2]!=1:
+		fail("claim unlock")
+		return
+	await tap(1032,130)
+	await tap(1170,294)
+	await snap("acts")
+	await tap(959,583)
+	if game.state.region!=3:
+		fail("new marsh travel")
+		return
+	await snap("marsh")
+	game.state.position=game.state.NPC_POS
+	game.target=game.state.position
+	game.camera=game.state.position
+	await process_frame
+	await process_frame
+	await tap(107,157)
+	await tap(700,615)
+	await tap(744,569)
+	if game.state.act_choices[3]!=1:
+		fail("final branch selected")
+		return
+	await tap(1032,130)
+	game.state.position=game.state.point(game.state.ENEMIES[15].pos)
+	game.camera=game.state.position
+	game.target=game.state.position
+	await process_frame
+	await process_frame
+	if game.state.battle>=0:
+		fail("final boss guard gate")
+		return
+	game.state.defeated.append_array([12,13,14])
+	await process_frame
+	await process_frame
+	if game.state.battle!=15:
+		fail("final boss starts")
+		return
+	await snap("queen")
 	print("EMBER_UI_PASS")
 	quit()

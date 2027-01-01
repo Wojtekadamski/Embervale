@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 5
+const VERSION = 6
+const Story=preload("res://scripts/story_data.gd")
 const Economy=preload("res://scripts/economy_data.gd")
 const Skills=preload("res://scripts/skill_data.gd")
 const Loot=preload("res://scripts/loot_data.gd")
@@ -27,7 +28,8 @@ const BUILDINGS = [
 const REGIONS=[
 	{"name":"Dolina Żaru","subtitle":"Zielone lasy i pierwsza osada","npc":"Starsza Elara","task":"Pomoc dla osady","desc":"Zbierz cztery złoża w Dolinie Żaru.","resource_count":4,"reward":65},
 	{"name":"Srebrne Przełęcze","subtitle":"Śnieg, kryształ i lodowa forteca","npc":"Kapitan Orin","task":"Zaginiony patrol","desc":"Pokonaj dwa pierwsze wrogie oddziały.","resource_count":0,"reward":120},
-	{"name":"Popielne Ruiny","subtitle":"Spękane ziemie i serce pradawnej klątwy","npc":"Archiwistka Nyra","task":"Echa przeszłości","desc":"Zbierz trzy złoża i pokonaj dwa oddziały.","resource_count":3,"reward":200}
+	{"name":"Popielne Ruiny","subtitle":"Spękane ziemie i serce pradawnej klątwy","npc":"Archiwistka Nyra","task":"Echa przeszłości","desc":"Zbierz trzy złoża i pokonaj dwa oddziały.","resource_count":3,"reward":200},
+	{"name":"Zatopione Królestwo","subtitle":"Mokradła, zatopione ruiny i pradawna korona","npc":"Przewoźniczka Selene","task":"Ślady topielców","desc":"Zbierz trzy złoża i pokonaj dwie straże.","resource_count":3,"reward":260}
 ]
 const RESEARCH=[
 	{"name":"Taktyka","effect":"+4 ataku całej drużynie / poziom","gold":70,"wood":25,"stone":20},
@@ -46,7 +48,11 @@ const ENEMIES = [
 	{"name":"Popielny ogar","pos":[8,8],"hp":700,"atk":75,"gold":130,"xp":155,"radius":0.95,"color":"d28267","pattern":"cleave","armor":6},
 	{"name":"Rycerz Echa","pos":[14,7],"hp":930,"atk":90,"gold":170,"xp":185,"radius":1.0,"color":"a58c95","pattern":"guard","armor":12},
 	{"name":"Żarłoczny cień","pos":[17,17],"hp":1080,"atk":95,"gold":200,"xp":230,"radius":1.2,"color":"aa719c","pattern":"drain","armor":8},
-	{"name":"Władca Popiołu","pos":[22,20],"hp":2150,"atk":115,"gold":500,"xp":550,"radius":1.5,"color":"df7966","pattern":"inferno","armor":13}
+	{"name":"Władca Popiołu","pos":[22,20],"hp":2150,"atk":115,"gold":500,"xp":550,"radius":1.5,"color":"df7966","pattern":"inferno","armor":13},
+	{"name":"Upiór Mokradeł","pos":[9,7],"hp":1450,"atk":110,"gold":200,"xp":220,"radius":1.0,"color":"79a995","pattern":"drain","armor":9},
+	{"name":"Rycerz Topieli","pos":[14,9],"hp":1700,"atk":120,"gold":240,"xp":260,"radius":1.1,"color":"82a695","pattern":"guard","armor":15},
+	{"name":"Kapłanka Utonionych","pos":[17,15],"hp":1950,"atk":130,"gold":280,"xp":310,"radius":1.2,"color":"a2b9bc","pattern":"frost","armor":11},
+	{"name":"Królowa Topielisk","pos":[22,19],"hp":3500,"atk":148,"gold":650,"xp":700,"radius":1.5,"color":"b0c6b0","pattern":"tide","armor":17}
 ]
 const RESOURCES = [
 	{"pos":[5,8],"type":"wood","amount":18}, {"pos":[8,12],"type":"wood","amount":20},
@@ -60,7 +66,11 @@ const RESOURCES = [
 	{"pos":[5,7],"type":"gold","amount":80},{"pos":[7,11],"type":"wood","amount":50},
 	{"pos":[11,4],"type":"stone","amount":55},{"pos":[16,5],"type":"gold","amount":100},
 	{"pos":[12,15],"type":"wood","amount":65},{"pos":[17,12],"type":"stone","amount":75},
-	{"pos":[20,9],"type":"gold","amount":130},{"pos":[20,22],"type":"stone","amount":90}
+	{"pos":[20,9],"type":"gold","amount":130},{"pos":[20,22],"type":"stone","amount":90},
+	{"pos":[5,7],"type":"wood","amount":80},{"pos":[7,11],"type":"gold","amount":100},
+	{"pos":[11,4],"type":"stone","amount":80},{"pos":[16,5],"type":"wood","amount":100},
+	{"pos":[12,15],"type":"gold","amount":130},{"pos":[17,12],"type":"stone","amount":110},
+	{"pos":[20,8],"type":"gold","amount":180},{"pos":[20,22],"type":"wood","amount":120}
 ]
 const DISCOVERIES=[
 	{"name":"Kaplica ostatniej iskry","pos":[7,5],"art":2,"lore":"W niszy wciąż płonie świeca. Wyryte słowa opisują pierwszych strażników doliny.","reward":[15,0,0,15,1]},
@@ -74,7 +84,11 @@ const DISCOVERIES=[
 	{"name":"Cmentarz popielnych","pos":[6,4],"art":4,"lore":"Na nagrobkach widnieją nazwiska tych, którzy powstrzymali pierwszą pożogę.","reward":[25,0,0,35,1]},
 	{"name":"Skład ostatnich obrońców","pos":[10,10],"art":7,"lore":"Pod osmalonym płótnem zachowały się materiały do odbudowy osady.","reward":[50,35,25,0,0]},
 	{"name":"Monolit złamanego przymierza","pos":[18,13],"art":5,"lore":"Pęknięte runy zdradzają, kto pozwolił Władcy Popiołu przedostać się do królestwa.","reward":[40,0,20,45,1]},
-	{"name":"Spalona kaplica","pos":[21,7],"art":0,"lore":"Wśród zwęglonych murów ukryto ostatnie relikty pradawnego zakonu.","reward":[65,10,25,35,0]}
+	{"name":"Spalona kaplica","pos":[21,7],"art":0,"lore":"Wśród zwęglonych murów ukryto ostatnie relikty pradawnego zakonu.","reward":[65,10,25,35,0]},
+	{"name":"Brama Utonionych","pos":[7,5],"art":4,"lore":"Odwrócone runy otwierają wrota do dawnego królestwa. Ślady Selene wciąż pozostają na mokrym kamieniu.","reward":[65,20,20,50,1]},
+	{"name":"Kaplica milczących","pos":[11,11],"art":5,"lore":"Kapłani przysięgli chronić żywych. Ich imiona zostały wymazane, lecz świece nadal płoną pod wodą.","reward":[70,15,35,60,0]},
+	{"name":"Łódź ostatniej przeprawy","pos":[18,12],"art":6,"lore":"W zbutwiałej łodzi odnajdujesz listy rodzin, których nigdy nie przewieziono na bezpieczny brzeg.","reward":[90,60,20,45,0]},
+	{"name":"Obelisk koronacji","pos":[21,7],"art":7,"lore":"Napis odkrywa prawdę: królowa próbowała przywrócić umarłych poddanych, ale korona zatrzymała ich dusze.","reward":[100,10,30,70,1]}
 ]
 const NPC_POS=Vector2(5,3)
 var gold:int=65
@@ -104,7 +118,45 @@ var dungeon_traps:Array=[]
 var position:Vector2=Vector2(4,4)
 var hp:Array=[]
 var quest:int=0
-var sidequests:Array=[0,0,0]
+var sidequests:Array=[0,0,0,0]
+var act_choices:Array=[-1,-1,-1,-1]
+var act_claimed:Array=[0,0,0,0]
+
+func near_story_npc()->bool:
+	return battle<0 and dungeon<0 and position.distance_to(NPC_POS)<=1.45
+
+func choose_act(i:int)->bool:
+	if not near_story_npc() or i<0 or i>1 or act_choices[region]>=0:return false
+	act_choices[region]=i
+	return true
+
+func act_ready(i:int)->bool:
+	if i<0 or i>=Story.ACTS.size() or act_choices[i]<0 or act_claimed[i]>0:return false
+	var choice:int=act_choices[i]
+	match i:
+		0:return gathered.filter(func(n):return resource_region(n)==0).size()>=4 if choice==0 else defeated.has(0) and defeated.has(1)
+		1:return gathered.filter(func(n):return resource_region(n)==1).size()>=3 if choice==0 else defeated.has(4) and defeated.has(5)
+		2:return defeated.has(11) and (defeated.has(10) if choice==0 else discovered.has(10) and discovered.has(11))
+		3:return defeated.has(15) and (defeated.has(12) and defeated.has(13) and defeated.has(14) if choice==0 else discovered.has(12) and discovered.has(13) and discovered.has(14) and discovered.has(15))
+	return false
+
+func claim_act()->bool:
+	if not near_story_npc() or not act_ready(region):return false
+	var reward:Array=Story.ACTS[region].choices[act_choices[region]].reward
+	act_claimed[region]=1
+	gold+=int(reward[0])
+	wood+=int(reward[1])
+	stone+=int(reward[2])
+	var before:int=level
+	gain_xp(int(reward[3]))
+	points+=int(reward[4])
+	if level>before:heal()
+	return true
+
+func ending()->String:
+	if act_claimed[3]==0:return ""
+	return "Wolne Królestwo" if act_choices[3]==0 else "Odnowione Przymierze"
+
 var region:int=0
 var production:float=0.0
 var facilities:Array=[0,0,0]
@@ -380,6 +432,7 @@ static func discovery_region(i:int)->int:
 	return floori(i/4.0)
 
 func highest_region()->int:
+	if defeated.has(3) and defeated.has(7) and defeated.has(11) and act_claimed[2]>0:return 3
 	if defeated.has(7) and defeated.has(3): return 2
 	if defeated.has(3): return 1
 	return 0
@@ -500,6 +553,7 @@ static func point(p:Array)->Vector2:
 
 func begin(i:int)->bool:
 	if dungeon>=0 or i<0 or i>=ENEMIES.size() or enemy_region(i)!=region or defeated.has(i) or battle>=0:return false
+	if i==15 and (act_choices[3]<0 or not [12,13,14].all(func(n):return defeated.has(n))):return false
 	if position.distance_to(point(ENEMIES[i].pos))>float(ENEMIES[i].radius)+0.4:return false
 	battle=i
 	last_loot=-1
@@ -530,6 +584,12 @@ func leave_dungeon()->bool:
 
 func enemy_data(id:int)->Dictionary:
 	if id>=ENEMIES.size():return Dungeon.ENEMIES[id-ENEMIES.size()]
+	if id==15:
+		var e:Dictionary=ENEMIES[id].duplicate()
+		if act_claimed[2]>0:
+			if act_choices[2]==0:e.armor-=12
+			else:e.atk-=12
+		return e
 	return ENEMIES[id]
 
 func dungeon_cleared(i:int)->bool:
@@ -639,7 +699,14 @@ func fight_round()->String:
 	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
 	last_hit=hit
 	var pattern:String=""
-	if e.pattern in ["cleave","blizzard","inferno"] and turn%3==0:
+	if e.pattern=="tide" and turn%4==0:
+		for i in alive:hp[i]=maxi(0,int(hp[i])-maxi(1,roundi(hit*.52)-effect_power(i,"ward")))
+		pattern=" • przypływ"
+	elif e.pattern=="tide" and turn%4==2:
+		hp[target]=maxi(0,int(hp[target])-hit)
+		enemy_hp=mini(int(e.hp),enemy_hp+roundi(hit*.42))
+		pattern=" • topiel"
+	elif e.pattern in ["cleave","blizzard","inferno"] and turn%3==0:
 		for i in alive:hp[i]=maxi(0,int(hp[i])-maxi(1,roundi(hit*0.45)-effect_power(i,"ward")))
 		pattern=" • fala"
 	elif e.pattern=="drain" and turn%3==0:
@@ -705,6 +772,9 @@ func advance_quest():
 	if quest==4 and defeated.has(11):
 		quest=5
 		gold+=300
+	if quest==5 and defeated.has(15):
+		quest=6
+		gold+=400
 
 func side_ready(i:int)->bool:
 	if i<0 or i>=REGIONS.size():return false
@@ -747,7 +817,7 @@ func discover(i:int)->bool:
 	return true
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -805,7 +875,16 @@ func restore(original:Dictionary)->bool:
 		data.order_goal=0
 		data.production=0.0
 		data.version=5
+	if data.get("version")==5:
+		if valid_fixed(data.get("sidequests"),3,0,2):data.sidequests.append(0)
+		# Also tolerate v1–v4 migration fixtures that already hold four slots.
+		data.act_choices=[-1,-1,-1,-1]
+		data.act_claimed=[0,0,0,0]
+		data.version=6
 	if data.get("version")!=VERSION:return false
+	if not valid_fixed(data.get("act_choices"),4,-1,1) or not valid_fixed(data.get("act_claimed"),4,0,1):return false
+	for i in range(4):
+		if data.act_claimed[i]>0 and data.act_choices[i]<0:return false
 	if not valid_fixed(data.get("contracts",[0,0,0]),3,0,2) or not valid_int(data.get("order_goal",0),0,1000000):return false
 	if not valid_fixed(data.get("facilities"),3,0,3) or not valid_int(data.get("completed_orders"),0,1000000):return false
 	if not typeof(data.get("production")) in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(data.production)) or data.production<0 or data.production>=20:return false
@@ -817,7 +896,7 @@ func restore(original:Dictionary)->bool:
 	if not data.get("auto_skills",true) is bool:return false
 	for key in ["gold","wood","stone","xp","points"]:
 		if not valid_int(data.get(key),0,1000000):return false
-	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,5) or not valid_int(data.get("region"),0,2):return false
+	if not valid_int(data.get("level"),1,1000000) or not valid_int(data.get("quest"),0,6) or not valid_int(data.get("region"),0,3):return false
 	if not data.get("pos") is Array or data.pos.size()!=2:return false
 	if not valid_int(data.get("dungeon"),-1,2) or not valid_fixed(data.get("item_counts"),Loot.ITEMS.size(),0,999) or not valid_fixed(data.get("equipment"),HEROES.size()*3,-1,Loot.ITEMS.size()-1):return false
 	if not data.get("world_return") is Array or data.world_return.size()!=2:return false
@@ -831,12 +910,17 @@ func restore(original:Dictionary)->bool:
 		if id>=0 and (int(Loot.ITEMS[id].slot)!=index%3 or not normalized_owned.has(floori(index/3.0)) or normalized_equipment.count(id)>data.item_counts[id]):return false
 	for item in data.pos:
 		if not typeof(item) in [TYPE_FLOAT,TYPE_INT] or item<0 or item>24:return false
-	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),3,0,2):return false
+	if not valid_fixed(data.get("building_levels"),5,1,5) or not valid_fixed(data.get("gear"),HEROES.size(),0,5) or not valid_fixed(data.get("talents"),HEROES.size(),0,3) or not valid_fixed(data.get("vitality"),HEROES.size(),0,3) or not valid_fixed(data.get("research"),3,0,4) or not valid_fixed(data.get("sidequests"),4,0,2):return false
 	for entry in [["party",HEROES.size(),6],["owned",HEROES.size(),HEROES.size()],["defeated",ENEMIES.size(),ENEMIES.size()],["gathered",RESOURCES.size(),RESOURCES.size()],["discovered",DISCOVERIES.size(),DISCOVERIES.size()],["dungeon_defeated",Dungeon.ENEMIES.size(),Dungeon.ENEMIES.size()],["dungeon_chests",Dungeon.CHESTS.size(),Dungeon.CHESTS.size()],["dungeon_traps",Dungeon.TRAPS.size(),Dungeon.TRAPS.size()]]:
 		if not valid_ids(data.get(entry[0]),entry[1],entry[2]):return false
 	if data.party.is_empty() or not data.party.all(func(i):return data.owned.has(i)):return false
 	var normalized_defeated:Array=data.defeated.map(func(n):return int(n))
 	var unlocked:int=2 if normalized_defeated.has(7) and normalized_defeated.has(3) else 1 if normalized_defeated.has(3) else 0
+	if unlocked==2 and normalized_defeated.has(11) and data.act_claimed[2]>0:unlocked=3
+	for i in range(unlocked+1,4):
+		if data.act_choices[i]>=0 or data.act_claimed[i]>0:return false
+	if data.act_claimed[2]>0 and not normalized_defeated.has(11):return false
+	if data.act_claimed[3]>0 and not normalized_defeated.has(15):return false
 	if data.region>unlocked or data.discovered.any(func(i):return discovery_region(int(i))>unlocked):return false
 	if data.dungeon>=0:
 		if int(data.dungeon)!=int(data.region) or not Dungeon.passable(int(data.dungeon),Vector2i(roundi(data.pos[0]),roundi(data.pos[1]))):return false
@@ -888,6 +972,8 @@ func restore(original:Dictionary)->bool:
 	dungeon_chests=data.dungeon_chests.map(func(n):return int(n))
 	dungeon_traps=data.dungeon_traps.map(func(n):return int(n))
 	sidequests=data.sidequests.map(func(n):return int(n))
+	act_choices=data.act_choices.map(func(n):return int(n))
+	act_claimed=data.act_claimed.map(func(n):return int(n))
 	position=point(data.pos)
 	battle=-1
 	auto_skills=data.get("auto_skills",true)
