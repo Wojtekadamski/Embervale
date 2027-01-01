@@ -47,6 +47,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0 platforms;android-36'
       - name: Install Godot and matching Android export templates
         run: |
           curl -fL --retry 3 -o godot.zip https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
@@ -62,7 +65,7 @@ jobs:
       - name: Configure SDK and temporary debug signing
         run: |
           mkdir -p "$HOME/.config/godot" "$HOME/.android"
-          sdkmanager --install 'platform-tools' 'build-tools;36.0.0' 'platforms;android-36'
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           test -f "$HOME/.android/debug.keystore" || keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 3650
           cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
