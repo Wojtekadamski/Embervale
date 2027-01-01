@@ -1,0 +1,57 @@
+# Embervale — roadmapa rozwoju
+
+Cel: rozbudowany RPG dark fantasy na Androida, z osadą jako centrum przygotowań, taktycznymi starciami i światem, który warto odkrywać. Priorytet: grywalne wydania etapami na Xiaomi Pad 8 Pro, bez płatnych usług. Poniższe numery są planowanymi etapami, nie terminami publikacji; zakres może się zmienić po testach i uwagach gracza.
+
+## Fundament 0.1–1.9 — zrealizowany
+
+- Cztery krainy po 200×200, odkrywanie w fragmentach, lochy z głębszymi skrzydłami i fabuła czterech aktów.
+- 10 bohaterów, drużyna maksymalnie 4, rekrutacja/zamiana w osadzie, atrybuty i 60 węzłów klasowych/20 specjalizacji.
+- Walka turowa inicjatywą SPD, niezależne tury wrogów, szyk, bloki strażników, taktyczny AUTO, poziomy trudności.
+- Losowe właściwości, pięć zestawów, legendarne efekty, rzemiosło, porównanie egzemplarzy.
+
+## 2.0 — Żywa osada
+
+- [x] Dom osadników, Lazaret, Karawanseraj, Kuźnia reliktów (poziomy 0–3, koszt i twierdza, nowe obiekty na mapie i kolizje).
+- [x] Zatrudnianie i obsadzanie drwali, górników i kupców; ilości zasobów zależą od poziomów budynków i obsady, widoczni pracownicy.
+- [x] Mikstury wyprawowe z ograniczonym zapasem, leczenie drużyny w lochach poza walką.
+- [x] Cztery szlaki karawanowe; płatna wysyłka, czas aktywnej gry, odbiór po powrocie do osady.
+- [x] Nasycanie i podnoszenie stopnia wybranego wolnego egzemplarza wyposażenia w kuźni, bez utraty innych kopii.
+- [x] Czterej nowi interaktywni NPC, sześć jednorazowych zleceń i ekran zarządzania.
+- Kryterium: dotykowa obsługa wszystkich usług, rzeczywiste zmiany zasobów, bez duplikacji przez zapis lub symulację, zachowanie dawnych zapisów i nawigacja do budynków/NPC.
+
+## 2.1 — Eksploracja
+
+- [ ] Nowe krainy 200×200 z unikalną estetyką, układem, biomami i drogami, harmonijnie połączone z istniejącą kampanią.
+- [ ] Rzadkie ukryte lokacje, zagadki terenowe, zdarzenia eksploracyjne, wartościowe punkty i mechanika odkrywania skarbów.
+- [ ] Wielopoziomowe lochy, klucze i odblokowywanie przejść, więcej sekretów, elit i nagród.
+- Kryterium: każdy istotny cel osiągalny, brak przenikania przez teren, niezmienny lokalny zakres renderowania i ograniczenie pamięci podręcznej; zapis migracji map.
+
+## 2.2 — Fabuła i relacje
+
+- [ ] Kolejne akty z rozgałęzieniami, konsekwencjami decyzji, osobistymi wątkami bohaterów i zadaniami pobocznymi.
+- [ ] Reputacja we frakcjach; zlecenia NPC zależne od podjętych działań, dialogi i alternatywne rozwiązania.
+- [ ] Dziennik z celami i prowadzeniem do kolejnego etapu, bez utraty wcześniej wybranych ścieżek.
+- Kryterium: każda ścieżka kampanii ukończalna, wybory rzeczywiście wpływają na rozgrywkę, nagrody jednorazowe.
+
+## 2.3 — Walka i przeciwnicy
+
+- [ ] Nowe role wrogów (kontrola, wsparcie, obrońcy, zabójcy), większe grupy z czytelną kolejką SPD.
+- [ ] Bossowie z unikatowymi kilkufazowymi mechanikami, przewidywalne telegrapy i przeciwdziałania.
+- [ ] Więcej statusów i interakcji klasowych; sprawniejsze AUTO z tymi samymi legalnymi akcjami, co ręczna walka.
+- Kryterium: odrębne testy trudności, synergie, algorytm nie oszukuje i nie pomija tur; animacje zgodne ze stanem.
+
+## 2.4 — Endgame
+
+- [ ] Cykliczne wyzwania offline, wyprawy o rosnącej trudności i trofea.
+- [ ] Unikatowe łupy i cele długoterminowe (bez pay-to-win).
+- [ ] New Game+ jako świadomy wybór z opisem przenoszonego postępu.
+- Kryterium: brak blokad postępu i exploitu nieskończonych nagród; wyraźne rozróżnienie trybów, bezpieczne zapisy.
+
+## 2.5 — Dopracowanie i testy na urządzeniach
+
+- [ ] Testy i dostrojenie wydajności na fizycznym Xiaomi Pad 8 Pro (po udostępnieniu ADB), różnych rozdzielczościach, kontrolerze GameSir Cyclone 2.
+- [ ] Czytelne UI, dotyk, ergonomia kontrolera, samouczek, animacje i ustawienia dostępności.
+- [ ] Balans różnych trudności, stabilna aktualizacja i weryfikacja migracji na istniejącym zapisie.
+- Kryterium: brak utraty postępu po aktualizacji, podpisany APK, testy urządzenia i udokumentowane poprawki.
+
+Każde wydanie: testy modelu, uruchomienie przez prawdziwy interfejs, CI Android, podpis i zgodność certyfikatu, publikacja dopiero po zaliczeniu testów. Fizyczne testy urządzenia oznaczamy osobno od emulatora.

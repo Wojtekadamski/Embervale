@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 15
+const VERSION = 16
+const Village=preload("res://scripts/settlement_data.gd")
 const Kit=preload("res://scripts/gear_variants.gd")
 const Classes=preload("res://scripts/class_tree.gd")
 const PARTY_CAP=4
@@ -206,6 +207,127 @@ var orders:Array=[]
 var completed_orders:int=0
 var contracts:Array=[0,0,0]
 var order_goal:int=0
+var village_buildings:Array=[0,0,0,0]
+var worker_total:int=2
+var workers:Array=[0,0,0]
+var potions:int=0
+var brewed_total:int=0
+var caravan_route:int=-1
+var caravan_remaining:float=0.0
+var caravan_completed:int=0
+var tempered_total:int=0
+var village_contracts:Array=[0,0,0,0,0,0]
+var village_goals:Array=[0,0,0,0,0,0]
+
+func village_cost(id:int)->Array:
+	var factor:int=1+int(village_buildings[id])
+	return Village.BUILDINGS[id].cost.map(func(n):return int(n)*factor)
+
+func can_build_village(id:int)->bool:
+	return id>=0 and id<Village.BUILDINGS.size() and at_settlement() and village_buildings[id]<3 and village_buildings[id]<building_levels[0] and (id!=3 or facilities[1]>0) and can_pay(village_cost(id))
+
+func build_village(id:int)->bool:
+	if not can_build_village(id) or not spend(village_cost(id)):return false
+	village_buildings[id]+=1
+	return true
+
+func worker_capacity()->int:return 2+2*int(village_buildings[0])
+func workers_assigned()->int:return int(workers[0])+int(workers[1])+int(workers[2])
+func worker_limit(job:int)->int:
+	return [int(building_levels[1])*2,int(building_levels[2])*2,int(facilities[0])*2][job] if job in [0,1,2] else 0
+func worker_cost()->Array:return [20+5*worker_total,5,0]
+func can_hire()->bool:return at_settlement() and worker_total<worker_capacity() and can_pay(worker_cost())
+func hire_worker()->bool:
+	if not can_hire() or not spend(worker_cost()):return false
+	worker_total+=1
+	return true
+func can_assign(job:int,change:int)->bool:
+	if not at_settlement() or job not in [0,1,2] or change not in [-1,1]:return false
+	return workers[job]>0 if change<0 else workers_assigned()<worker_total and workers[job]<worker_limit(job)
+func assign_worker(job:int,change:int)->bool:
+	if not can_assign(job,change):return false
+	workers[job]+=change
+	return true
+func worker_output()->Array:
+	return [int(workers[2])*Village.JOBS[2].rate,int(workers[0])*Village.JOBS[0].rate,int(workers[1])*Village.JOBS[1].rate]
+func potion_capacity()->int:return 2+int(village_buildings[1]) if village_buildings[1]>0 else 0
+func potion_percent()->int:return 25+5*int(village_buildings[1])
+func can_brew()->bool:return at_settlement() and potions<potion_capacity() and brewed_total<1000000 and can_pay(Village.POTION_COST)
+func brew()->bool:
+	if not can_brew() or not spend(Village.POTION_COST):return false
+	potions+=1;brewed_total+=1
+	return true
+func can_use_potion()->bool:
+	return battle<0 and dungeon>=0 and potions>0 and alive_heroes().any(func(i):return hp[i]<max_hp(i))
+func use_potion()->bool:
+	if not can_use_potion():return false
+	potions-=1
+	for hero in alive_heroes():hp[hero]=mini(max_hp(hero),int(hp[hero])+maxi(1,roundi(max_hp(hero)*potion_percent()/100.0)))
+	return true
+func can_send_caravan(id:int)->bool:
+	if id<0 or id>=Village.ROUTES.size() or not at_settlement() or caravan_route>=0 or caravan_completed>=1000000:return false
+	var route:Dictionary=Village.ROUTES[id]
+	return village_buildings[2]>=route.level and highest_region()>=route.region and can_pay(route.cost)
+func send_caravan(id:int)->bool:
+	if not can_send_caravan(id) or not spend(Village.ROUTES[id].cost):return false
+	caravan_route=id;caravan_remaining=float(Village.ROUTES[id].seconds)
+	return true
+func caravan_ready()->bool:return caravan_route>=0 and caravan_remaining<=0
+func can_claim_caravan()->bool:
+	if not at_settlement() or not caravan_ready() or caravan_completed>=1000000:return false
+	var reward:Array=Village.ROUTES[caravan_route].reward
+	return gold+reward[0]<=1000000 and wood+reward[1]<=1000000 and stone+reward[2]<=1000000
+func claim_caravan()->bool:
+	if not can_claim_caravan():return false
+	var reward:Array=Village.ROUTES[caravan_route].reward
+	gold+=reward[0];wood+=reward[1];stone+=reward[2]
+	caravan_route=-1;caravan_remaining=0;caravan_completed+=1
+	return true
+func temper_target(id:int,roll:int,kind:int)->int:
+	if not Kit.valid(id,roll) or kind<0 or kind>=Kit.TRAITS.size():return -1
+	if roll>0 and Kit.trait_index(roll)!=kind:return -1
+	var next:int=kind*4+Kit.grade(roll)+1
+	if Kit.grade(roll)>=4 or not Kit.valid(id,next):return -1
+	return next
+func temper_cost(id:int,roll:int)->Array:
+	var grade:int=Kit.grade(roll)+1
+	return [12+grade*8+int(Loot.ITEMS[id].rarity)*4,4+grade*3,3+grade*4]
+func can_temper(id:int,roll:int,kind:int)->bool:
+	if not at_settlement() or village_buildings[3]<=0 or tempered_total>=1000000:return false
+	var target:int=temper_target(id,roll,kind)
+	return target>=1 and Kit.grade(target)<=[0,1,2,4][int(village_buildings[3])] and available(id,roll)>0 and can_pay(temper_cost(id,roll))
+func temper_variant(id:int,roll:int,kind:int)->int:
+	if not can_temper(id,roll,kind) or not spend(temper_cost(id,roll)):return -1
+	var target:int=temper_target(id,roll,kind)
+	if roll>0:item_variants[id][roll-1]-=1
+	item_variants[id][target-1]+=1
+	tempered_total+=1
+	return target
+func village_contract_ready(id:int)->bool:
+	if id<0 or id>=village_contracts.size() or village_contracts[id]!=1:return false
+	match id:
+		0:return workers_assigned()>=2
+		1:return brewed_total>=village_goals[id]
+		2:return caravan_completed>=village_goals[id]
+		3:return tempered_total>=village_goals[id]
+		4:return can_pay(Village.CONTRACTS[id].cost)
+		5:return frontier_defeated.size()>=2
+	return false
+func village_contract_interact(id:int)->bool:
+	if not at_settlement() or id<0 or id>=village_contracts.size():return false
+	if village_contracts[id]==0:
+		var counters:Array=[0,brewed_total,caravan_completed,tempered_total,0,0]
+		if id in [1,2,3] and counters[id]>=1000000:return false
+		village_goals[id]=int(counters[id])+1 if id in [1,2,3] else 0
+		village_contracts[id]=1
+		return true
+	if not village_contract_ready(id):return false
+	var contract:Dictionary=Village.CONTRACTS[id]
+	if gold+contract.reward[0]>1000000 or not spend(contract.cost):return false
+	village_contracts[id]=2;gold+=contract.reward[0]
+	var before:int=level;gain_xp(contract.reward[1]);if level>before:heal()
+	return true
+
 
 func near_villager(i:int)->bool:
 	return i>=0 and i<Economy.VILLAGERS.size() and region==0 and dungeon<0 and battle<0 and position.distance_to(point(Economy.VILLAGERS[i].pos))<=1.45
@@ -829,9 +951,9 @@ func group_expire():
 
 func tactical_copy():
 	var c=get_script().new()
-	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result"]:
+	for key in ["initiative_mode","initiative_index","gold","wood","stone","level","xp","points","region","quest","dungeon","position","world_return","battle","enemy_hp","turn","difficulty","foe_target","last_actor","actions_in_round","action_budget","action_count","last_weapon","last_counter","last_critical","last_damage","last_hit","last_loot","last_roll","result","worker_total","potions","brewed_total","caravan_route","caravan_remaining","caravan_completed","tempered_total"]:
 		c.set(key,get(key))
-	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
+	for key in ["building_levels","party","owned","gear","talents","tree_ranks","vitality","research","hp","attributes","equipment","equipment_rolls","item_counts","item_variants","legendary_rounds","village_buildings","workers","village_contracts","village_goals","defeated","gathered","discovered","act_choices","act_claimed","frontier_defeated","dungeon_defeated","cooldowns","weapon_cooldowns","acted_heroes","queued_skills","last_casts","foe_hp","foe_effects","initiative_order","statuses","status_power","last_action_hp","last_final_hp","counter_damage"]:
 		c.set(key,get(key).duplicate(true))
 	c.simulation=true
 	return c
@@ -1289,12 +1411,14 @@ func spend(c:Array)->bool:
 func produce(dt:float):
 	if battle>=0 or dt<=0 or not is_finite(dt):return
 	advance_orders(dt)
+	if caravan_route>=0:caravan_remaining=maxf(0,caravan_remaining-dt)
+	var work:Array=worker_output()
 	production+=dt
 	while production>=20:
 		production-=20
-		wood=mini(1000000,wood+int(building_levels[1])*3+int(research[1])*3+int(facilities[2])*2)
-		stone=mini(1000000,stone+int(building_levels[2])*2+int(research[1])*2+int(facilities[2]))
-		gold=mini(1000000,gold+int(building_levels[0])*2+int(research[1])*2)
+		wood=mini(1000000,wood+int(building_levels[1])*3+int(research[1])*3+int(facilities[2])*2+work[1])
+		stone=mini(1000000,stone+int(building_levels[2])*2+int(research[1])*2+int(facilities[2])+work[2])
+		gold=mini(1000000,gold+int(building_levels[0])*2+int(research[1])*2+work[0])
 
 func gather(i:int)->bool:
 	if dungeon>=0 or i<0 or i>=RESOURCES.size() or resource_region(i)!=region or gathered.has(i) or battle>=0:return false
@@ -1750,7 +1874,7 @@ func is_explored(r:int,p:Vector2)->bool:
 	return explored_lookup.has(Frontier.chunk_id(r,p))
 
 func snapshot()->Dictionary:
-	return {"version":VERSION,"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"village_buildings":village_buildings.duplicate(),"worker_total":worker_total,"workers":workers.duplicate(),"potions":potions,"brewed_total":brewed_total,"caravan_route":caravan_route,"caravan_remaining":caravan_remaining,"caravan_completed":caravan_completed,"tempered_total":tempered_total,"village_contracts":village_contracts.duplicate(),"village_goals":village_goals.duplicate(),"item_variants":item_variants.duplicate(true),"equipment_rolls":equipment_rolls.duplicate(),"tree_ranks":tree_ranks.duplicate(),"auto_battle":auto_battle,"battle_fast":battle_fast,"dungeon_seen":dungeon_seen.duplicate(),"explored_chunks":explored_chunks.duplicate(),"frontier_defeated":frontier_defeated.duplicate(),"frontier_sites":frontier_sites.duplicate(),"frontier_caches":frontier_caches.duplicate(),"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -1860,6 +1984,10 @@ func restore(original:Dictionary)->bool:
 		data.item_variants=Kit.empty_counts()
 		data.equipment_rolls=[];data.equipment_rolls.resize(HEROES.size()*3);data.equipment_rolls.fill(0)
 		data.version=15
+	if data.get("version")==15:
+		data.village_buildings=[0,0,0,0];data.worker_total=2;data.workers=[0,0,0];data.potions=0;data.brewed_total=0
+		data.caravan_route=-1;data.caravan_remaining=0.0;data.caravan_completed=0;data.tempered_total=0
+		data.village_contracts=[0,0,0,0,0,0];data.village_goals=[0,0,0,0,0,0];data.version=16
 	if data.get("version")!=VERSION:return false
 	if not data.get("auto_battle",false) is bool or not data.get("battle_fast",false) is bool:return false
 	if not valid_ids(data.get("explored_chunks"),4*Frontier.CHUNKS*Frontier.CHUNKS,4*Frontier.CHUNKS*Frontier.CHUNKS) or not valid_ids(data.get("dungeon_seen",[]),196,196):return false
@@ -1874,6 +2002,25 @@ func restore(original:Dictionary)->bool:
 	if not valid_fixed(data.get("contracts",[0,0,0]),3,0,2) or not valid_int(data.get("order_goal",0),0,1000000):return false
 	if not valid_fixed(data.get("facilities"),3,0,3) or not valid_int(data.get("completed_orders"),0,1000000):return false
 	if not typeof(data.get("production")) in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(data.production)) or data.production<0 or data.production>=20:return false
+	if not valid_fixed(data.get("village_buildings"),4,0,3) or not valid_int(data.get("worker_total"),2,8) or not valid_fixed(data.get("workers"),3,0,8):return false
+	if data.worker_total>2+2*int(data.village_buildings[0]) or int(data.workers[0])+int(data.workers[1])+int(data.workers[2])>data.worker_total:return false
+	if not valid_int(data.get("potions"),0,5) or data.potions>(2+int(data.village_buildings[1]) if data.village_buildings[1]>0 else 0):return false
+	for key in ["brewed_total","caravan_completed","tempered_total"]:
+		if not valid_int(data.get(key),0,1000000):return false
+	if data.potions>data.brewed_total:return false
+	if not valid_int(data.get("caravan_route"),-1,Village.ROUTES.size()-1):return false
+	if not typeof(data.get("caravan_remaining")) in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(data.caravan_remaining)) or data.caravan_remaining<0:return false
+	if data.caravan_route<0 and data.caravan_remaining!=0:return false
+	if data.caravan_route>=0:
+		var route:Dictionary=Village.ROUTES[int(data.caravan_route)]
+		if data.village_buildings[2]<route.level or data.caravan_remaining>route.seconds or data.caravan_completed>=1000000:return false
+	if not valid_fixed(data.get("village_contracts"),6,0,2) or not valid_fixed(data.get("village_goals"),6,0,1000000):return false
+	for i in 6:
+		var goal:int=int(data.village_goals[i]);var phase:int=int(data.village_contracts[i])
+		if i in [1,2,3] and phase>0:
+			var counters:Array=[0,data.brewed_total,data.caravan_completed,data.tempered_total,0,0]
+			if goal<=0 or goal>counters[i]+1 or (phase==2 and goal>counters[i]):return false
+		elif goal!=0:return false
 	if not data.get("orders") is Array or data.orders.size()>1+int(data.facilities[2]):return false
 	for job in data.orders:
 		if not job is Dictionary or not valid_int(job.get("id"),0,Economy.ORDERS.size()-1):return false
@@ -1963,8 +2110,17 @@ func restore(original:Dictionary)->bool:
 		if not data.party.any(func(i):return data.hp[int(i)]>0):return false
 	for f in data.facilities:
 		if f>data.building_levels[0]:return false
+	for f in data.village_buildings:
+		if f>data.building_levels[0]:return false
+	if data.village_buildings[3]>0 and data.facilities[1]<=0:return false
+	if data.workers[0]>2*data.building_levels[1] or data.workers[1]>2*data.building_levels[2] or data.workers[2]>2*data.facilities[0]:return false
+	if data.caravan_route>=0 and Village.ROUTES[int(data.caravan_route)].region>unlocked:return false
 	for job in data.orders:
 		if Economy.ORDERS[int(job.id)].region>unlocked:return false
+	village_buildings=data.village_buildings.map(func(v):return int(v))
+	worker_total=int(data.worker_total);workers=data.workers.map(func(v):return int(v));potions=int(data.potions);brewed_total=int(data.brewed_total)
+	caravan_route=int(data.caravan_route);caravan_remaining=float(data.caravan_remaining);caravan_completed=int(data.caravan_completed);tempered_total=int(data.tempered_total)
+	village_contracts=data.village_contracts.map(func(v):return int(v));village_goals=data.village_goals.map(func(v):return int(v))
 	facilities=data.facilities.map(func(v):return int(v))
 	orders=[]
 	for job in data.orders:orders.append({"id":int(job.id),"duration":int(job.duration),"remaining":float(job.remaining)})

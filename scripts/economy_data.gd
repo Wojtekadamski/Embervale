@@ -32,7 +32,11 @@ const SHOP=[
 const VILLAGERS=[
 	{"name":"Kupiec Rowan","role":"Handel","pos":[2,4],"art":11,"desc":"Kupuję i sprzedaję wyposażenie oraz surowce."},
 	{"name":"Runmistrz Kael","role":"Rzemiosło","pos":[4.5,2.4],"art":3,"desc":"Z wolnego wyposażenia i surowców wykuję lepsze."},
-	{"name":"Strażniczka Isolde","role":"Zlecenia","pos":[4.2,6.5],"art":10,"desc":"Osada potrzebuje zapasów i bezpiecznych dróg."}
+	{"name":"Strażniczka Isolde","role":"Zlecenia","pos":[4.2,6.5],"art":10,"desc":"Osada potrzebuje zapasów i bezpiecznych dróg."},
+	{"name":"Zarządczyni Mara","role":"Pracownicy","pos":[1.4,3.1],"art":2,"desc":"Rozdzielam pracę i zbieram zlecenia mieszkańców."},
+	{"name":"Zielarka Tessa","role":"Lazaret","pos":[5.8,7.3],"art":6,"desc":"Przygotowuję mikstury lecznicze na wyprawy."},
+	{"name":"Wędrowiec Riven","role":"Karawany","pos":[7.6,3.8],"art":9,"desc":"Prowadzę karawany między krainami."},
+	{"name":"Kowal Darian","role":"Kuźnia reliktów","pos":[7.4,6.2],"art":4,"desc":"Nasycam właściwości wolnych przedmiotów."}
 ]
 const CONTRACTS=[
 	{"name":"Odbudowa palisady","desc":"Dostarcz 20 drewna i 10 kamienia.","reward":[45,25],"cost":[0,20,10]},

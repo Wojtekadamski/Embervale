@@ -2,6 +2,16 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 2.0.0-alpha — Żywa osada
+
+- Plan dalszych wydań i kryteria etapów: [roadmapa 2.0–2.5](docs/roadmap.md).
+- Osada → Żywa osada: cztery dodatkowe budynki, każdy poziom 0–3 z wymaganiem Twierdzy i kosztem. Dom osadników zwiększa limit o 2 na poziom (2–8 miejsc). Zatrudniaj i przydziel drwali, górników, kupców; limit roli to 2 × poziom tartaku, kopalni lub targu. Pracownik zwiększa dochód co 20 s aktywnej gry: +2 drewna, +2 kamienia lub +1 złota. Wolni mieszkańcy nie produkują. W osadzie widać nowe obiekty, pracowników przy stanowiskach i czterech nowych NPC; budynki fizycznie blokują ruch, a drogi i zejścia pozostają osiągalne.
+- Lazaret: uwarz miksturę (8 zł / 4 dr / 3 kam), maks. 2 + poziom Lazaretu sztuk. Przycisk Mikstura na HUD lochu, poza walką, leczy wszystkich żywych rannych o 30/35/40% maks. HP zależnie od poziomu; nie wskrzesza i nie zużywa się przy pełnym zdrowiu.
+- Karawanseraj: cztery szlaki, z wymaganiami krainy i poziomu budynku. Koszt wysyłki pobierany raz; jedna aktywna karawana, 40–90 s aktywnej gry, czas zatrzymuje się w walce i podczas wyłączenia gry. Nagroda czeka do powrotu do osady. Przy pełnym magazynie nie znika; odbiór dokładnie raz.
+- Kuźnia reliktów (wymaga Warsztatu run): wejdź w szczegóły konkretnego wolnego egzemplarza → Kuźnia. Standardowemu przedmiotowi nadaj wybraną właściwość I, istniejącej podnieś stopień o 1, zawsze w granicach rzadkości i poziomu kuźni (I, II, na poziomie 3 także III–IV). Koszt surowców i złota; noszony egzemplarz najpierw zdejmij. Nie tworzy dodatkowego przedmiotu ani legendarnych baz.
+- Czterej nowi NPC: Mara (pracownicy i zlecenia), Tessa (Lazaret), Riven (karawany), Darian (kuźnia). Dostęp bezpośrednio na mapie lub druga strona listy mieszkańców. Tablica zleceń osady zawiera 6 jednorazowych zadań powiązanych z faktyczną obsadą, świeżo wykonanymi usługami, dostawą materiałów i pokonywaniem oddziałów. Wszystkie nowe transakcje w osadzie tylko na miejscu, zachowujemy dotychczasowe budynki i funkcje.
+- Zapis v16 migruje v1–15; dotychczasowe posiadłości, postacie, przedmioty (w tym warianty), punkty, aktywne zlecenia, rany i cała kampania pozostają. Nowe usługi początkowo nie zbudowane, 2 wolnych pracowników. Testy modelu i dotykowego interfejsu weryfikują koszty, nagrody, ograniczenia i migracje, brak duplikacji płatności, nawigację do nowych NPC i do wszystkich punktów pogranicza po zbudowaniu osady.
+
 ## 1.9.0-alpha — Ekwipunek, właściwości i zestawy
 
 - Łupy z realnych walk, skrzyń i ukończonego rzemiosła mają losową dodatkową właściwość: ATK +2–5, HP +8–20, OBR +1–4, SPD +3–6, krytyk +2–5 pkt proc. albo regeneracja +1–4 HP/rundę. Stopień I–IV ogranicza rzadkość (pospolity I, rzadki I–II, epicki I–III, legendarny I–IV). Ten sam model przedmiotu może mieć różne właściwości; identyczne warianty grupują się w stos. Sklep sprzedaje egzemplarze standardowe, stare przedmioty zachowują bazowe statystyki. AUTO nie zużywa losowań podczas podglądania hipotetycznej walki.
@@ -233,6 +243,7 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 14. [x] Taktyczny szyk dwóch linii, osłona obrońców i spójna kolizja terenu (1.7.0).
 15. [x] 60 węzłów klasowych, 20 specjalizacji, synergie i bezpieczny reset (1.8.0).
 16. [x] Losowe właściwości egzemplarzy, pięć zestawów, legendarne efekty i porównanie (1.9.0).
+17. [x] Żywa osada: pracownicy, nowe budynki, mikstury, karawany, kuźnia i mieszkańcy (2.0.0).
 14. [ ] Kolejne krainy.
 15. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 

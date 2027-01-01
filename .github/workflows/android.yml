@@ -58,6 +58,10 @@ jobs:
           grep -q 'EMBER_AI: .*0 failed' /tmp/ai.log
           godot --headless --script tests/initiative_test.gd | tee /tmp/initiative.log
           grep -q 'EMBER_INITIATIVE: .*0 failed' /tmp/initiative.log
+          godot --headless --script tests/settlement_test.gd | tee /tmp/settlement.log
+          grep -q 'EMBER_SETTLEMENT: .*0 failed' /tmp/settlement.log
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/settlement_ui.gd | tee /tmp/settlement-ui.log
+          grep -q EMBER_SETTLEMENT_UI_PASS /tmp/settlement-ui.log
           godot --headless --script tests/gear_variants_test.gd | tee /tmp/gear-variants.log
           grep -q 'EMBER_GEAR_VARIANTS: .*0 failed' /tmp/gear-variants.log
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/gear_variants_ui.gd | tee /tmp/gear-ui.log
@@ -84,6 +88,8 @@ jobs:
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Initiative.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/initiative_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Tree.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/class_tree_ui.gd
           XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Gear.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/gear_variants_ui.gd
+          XDG_DATA_HOME="$(mktemp -d)" EMBER_SCREENSHOT="$RUNNER_TEMP/Embervale-Village.png" xvfb-run -a godot --rendering-method gl_compatibility --script tests/settlement_ui.gd
+          test -s "$RUNNER_TEMP/Embervale-living-settlement.png"
           test -s "$RUNNER_TEMP/Embervale-variant-comparison.png"
           test -s "$RUNNER_TEMP/Embervale-tree-mastery.png"
           test -s "$RUNNER_TEMP/Embervale.png"
