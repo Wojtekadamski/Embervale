@@ -2,6 +2,14 @@
 
 Autorska gra fantasy łącząca eksplorację świata, turową walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 2.5.0-alpha — Dopracowanie
+
+- **Kontroler Android:** lewy drążek steruje ruchem z rzeczywistego indeksu dostępnego pada, D-pad wybiera element menu lub cel w walce, A zatwierdza, B zamyka ekran lub cofa scenę prologu. X = atak podstawowy, Y = zdolność klasowa, LB = zdolność broni, RB = blok, START = pomoc/pauza prologu/zatrzymanie AUTO. Turę i dostępność akcji sprawdza istniejący silnik. Podświetlenie wyboru i opis przycisków; dotyk zachowany. Standardowe mapowanie Androida, syntetyczny test kontrolera w prawdziwej scenie; zgodność fizycznego GameSir Cyclone 2 do sprawdzenia na urządzeniu.
+- **Pomoc → Ekran i efekty:** wybór 30/60 FPS, ograniczenie mgły, błysków, ruchu kamery prologu i animacji ciosów, wysoki kontrast, większe dopasowywane etykiety. Preferencje urządzenia zapisują się niezależnie od trzech kampanii. Logika walki i kolizji pozostaje bez zmian.
+- **Wydajność:** ograniczone pamięci podręczne stylów i dopasowania tekstu, ponowne wykorzystanie listy dekoracji, póki okno fragmentów mapy nie zmienia się. Nie pomijamy obiektów kolizji. Bez obietnic konkretnego FPS na tablecie przed pomiarem fizycznym.
+- **Balans:** ukończenie rzeczywistych aktów I–VI na wszystkich czterech trudnościach w testowanym przebiegu, bez sztucznego zwiększania zasobów. Trudny i Koszmar wymagają eksploracji, ulepszeń i przygotowania drużyny. Sprawdzone rzeczywiste początki Nowej Gry+ i ukończenie 50. wyprawy po wykorzystaniu zdobytych punktów atrybutów (poziom 65, trofeum Korona legend). Szczegółowy długi test: `godot --headless --script tests/endgame_ladder_test.gd`.
+- **Bezpieczny zapis:** automatyczne nagrody przy granicach zasobów i punktów nie tworzą nieprawidłowego zapisu. Format v19 zachowany. Test release obejmuje instalację wcześniejszego podpisanego 2.3, prawdziwą walkę oraz dwa sloty, aktualizację APK bez odinstalowania i sprawdzenie obu zachowanych kampanii; następnie świeży scenariusz na emulatorze. Fizyczne testy końcowe wymagają zgody użytkownika.
+
 ## 2.4.0-alpha — Próby legend
 
 - **Endgame w osadzie:** po odebraniu nagrody Aktu VI wróć do osady i otwórz Próby (Pomoc → Próby i Nowa Gra+ lub Osada → Próby). Wyzwanie dnia generuje deterministyczny oddział i nagrodę według daty UTC, działa bez Internetu i nie daje nagrody drugi raz za ten sam lub wcześniejszy dzień. Gra korzysta z lokalnego zegara urządzenia, bez serwerowej weryfikacji daty.

@@ -51,8 +51,8 @@ Cel: rozbudowany RPG dark fantasy na Androida, z osadą jako centrum przygotowa�
 ## 2.5 — Dopracowanie i testy na urządzeniach
 
 - [ ] Testy i dostrojenie wydajności pełnej wersji na fizycznym Xiaomi Pad 8 Pro (po udostępnieniu ADB; wydania pośrednie wyłącznie na emulatorze), różnych rozdzielczościach, kontrolerze GameSir Cyclone 2.
-- [ ] Czytelne UI, dotyk, ergonomia kontrolera, samouczek, animacje i ustawienia dostępności.
-- [ ] Balans różnych trudności, stabilna aktualizacja i weryfikacja migracji na istniejącym zapisie.
+- [x] Czytelniejsze UI, zachowany dotyk, ergonomia kontrolera, pomoc, ograniczone efekty i ustawienia dostępności.
+- [x] Model i testy czterech trudności, ochrona granic zasobów; procedura aktualizacji na emulatorze z dwoma istniejącymi slotami.
 - Kryterium: brak utraty postępu po aktualizacji, podpisany APK, testy urządzenia i udokumentowane poprawki.
 
 Każde wydanie: testy modelu, uruchomienie przez prawdziwy interfejs, CI Android, podpis i zgodność certyfikatu, publikacja dopiero po zaliczeniu testów. Fizyczne testy urządzenia oznaczamy osobno od emulatora.

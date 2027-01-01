@@ -91,14 +91,42 @@ grep -q EMBER_UPDATER_ANDROID_PASS screenshots/logcat.txt
 adb shell pidof "$PKG"
 sleep 3
 adb exec-out screencap -p > screenshots/world-android.png
-tap_game 1178 48
-sleep 2
-tap_game 804 556
-wait_marker EMBER_ENDGAME_MENU
-sleep 2
-adb exec-out screencap -p > screenshots/endgame-locked-android.png
-tap_game 1032 131
-sleep 2
+# Baseline 2.3 has neither endgame nor display settings; all its existing
+# prologue, map, slot, and combat assertions still execute in migration setup.
+if [ "${BASELINE_BUILD23:-0}" != 1 ]; then
+  tap_game 1178 48
+  sleep 2
+  tap_game 580 556
+  sleep 2
+  tap_game 930 257
+  wait_marker EMBER_DISPLAY_SETTING_fps_30
+  tap_game 930 367
+  wait_marker EMBER_DISPLAY_SETTING_reduced_motion_true
+  tap_game 930 476
+  wait_marker EMBER_DISPLAY_SETTING_high_contrast_true
+  tap_game 930 585
+  wait_marker EMBER_DISPLAY_SETTING_large_labels_true
+  adb exec-out screencap -p > screenshots/display-settings-android.png
+  # Restore full effects and 60 FPS for the remaining combat regression.
+  tap_game 930 257
+  wait_marker EMBER_DISPLAY_SETTING_fps_60
+  tap_game 930 367
+  wait_marker EMBER_DISPLAY_SETTING_reduced_motion_false
+  tap_game 930 476
+  wait_marker EMBER_DISPLAY_SETTING_high_contrast_false
+  tap_game 930 585
+  wait_marker EMBER_DISPLAY_SETTING_large_labels_false
+  tap_game 1032 131
+  sleep 2
+  tap_game 1178 48
+  sleep 2
+  tap_game 804 556
+  wait_marker EMBER_ENDGAME_MENU
+  sleep 2
+  adb exec-out screencap -p > screenshots/endgame-locked-android.png
+  tap_game 1032 131
+  sleep 2
+fi
 # Prove the new world-map page works through actual Android touch input.
 tap_game 1178 292
 sleep 3

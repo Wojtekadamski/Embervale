@@ -162,12 +162,12 @@ func resolve_tale(i:int,choice:int)->bool:
 	var reward:Array=tale_reward(i,choice)
 	if not spend(Chronicle.TALES[i].choices[choice].cost):return false
 	tale_choices[i]=choice
-	gold+=int(reward[0])
-	wood+=int(reward[1])
-	stone+=int(reward[2])
+	gold=mini(1000000,gold+int(reward[0]))
+	wood=mini(1000000,wood+int(reward[1]))
+	stone=mini(1000000,stone+int(reward[2]))
 	var before:int=level
 	gain_xp(int(reward[3]))
-	points+=int(reward[4])
+	points=mini(1000000,points+int(reward[4]))
 	if level>before:heal()
 	return true
 
@@ -306,12 +306,12 @@ func can_narrative_reward(reward:Array)->bool:
 	return projected_xp<=1000000 and projected_level<=1000000 and projected_points<=1000000
 
 func grant_narrative_reward(reward:Array):
-	gold+=int(reward[0])
-	wood+=int(reward[1])
-	stone+=int(reward[2])
+	gold=mini(1000000,gold+int(reward[0]))
+	wood=mini(1000000,wood+int(reward[1]))
+	stone=mini(1000000,stone+int(reward[2]))
 	var before:int=level
 	gain_xp(int(reward[3]))
-	points+=int(reward[4])
+	points=mini(1000000,points+int(reward[4]))
 	if level>before:heal()
 
 func can_choose_late_act(choice:int)->bool:
@@ -487,12 +487,12 @@ func claim_act()->bool:
 	if not near_story_npc() or not act_ready(region):return false
 	var reward:Array=Story.ACTS[region].choices[act_choices[region]].reward
 	act_claimed[region]=1
-	gold+=int(reward[0])
-	wood+=int(reward[1])
-	stone+=int(reward[2])
+	gold=mini(1000000,gold+int(reward[0]))
+	wood=mini(1000000,wood+int(reward[1]))
+	stone=mini(1000000,stone+int(reward[2]))
 	var before:int=level
 	gain_xp(int(reward[3]))
-	points+=int(reward[4])
+	points=mini(1000000,points+int(reward[4]))
 	if level>before:heal()
 	return true
 
@@ -651,7 +651,7 @@ func contract_interact(i:int)->bool:
 	var contract:Dictionary=Economy.CONTRACTS[i]
 	if not spend(contract.cost):return false
 	contracts[i]=2
-	gold+=int(contract.reward[0])
+	gold=mini(1000000,gold+int(contract.reward[0]))
 	var before:int=level
 	gain_xp(int(contract.reward[1]))
 	if level>before:heal()
@@ -1206,9 +1206,9 @@ func discover_frontier(i:int,risk:bool=false,solved:bool=false,assisted:bool=fal
 			frontier_event="Ukryty skarb! Podwójne złoto i +20 EXP."
 		else:
 			frontier_event="Pułapka! Każdy żywy bohater traci 15% maks. HP."
-	gold+=int(reward[0]);wood+=int(reward[1]);stone+=int(reward[2])
+	gold=mini(1000000,gold+int(reward[0]));wood=mini(1000000,wood+int(reward[1]));stone=mini(1000000,stone+int(reward[2]))
 	var before:int=level
-	gain_xp(int(reward[3]));points+=int(reward[4])
+	gain_xp(int(reward[3]));points=mini(1000000,points+int(reward[4]))
 	if level>before:heal()
 	if frontier_event.begins_with("Pułapka"):
 		for hero in party:
@@ -1227,9 +1227,9 @@ func gather_frontier(i:int)->bool:
 	var d:Dictionary=Frontier.cache(i)
 	if position.distance_to(point(d.pos))>.85:return false
 	match d.type:
-		"gold":gold+=int(d.amount)
-		"wood":wood+=int(d.amount)
-		"stone":stone+=int(d.amount)
+		"gold":gold=mini(1000000,gold+int(d.amount))
+		"wood":wood=mini(1000000,wood+int(d.amount))
+		"stone":stone=mini(1000000,stone+int(d.amount))
 	frontier_caches.append(i)
 	return true
 
@@ -1903,9 +1903,9 @@ func gather(i:int)->bool:
 	var r:Dictionary=RESOURCES[i]
 	if position.distance_to(point(r.pos))>1.3:return false
 	match r.type:
-		"wood":wood+=r.amount
-		"stone":stone+=r.amount
-		"gold":gold+=r.amount
+		"wood":wood=mini(1000000,wood+r.amount)
+		"stone":stone=mini(1000000,stone+r.amount)
+		"gold":gold=mini(1000000,gold+r.amount)
 	gathered.append(i)
 	advance_quest()
 	return true
@@ -2013,7 +2013,7 @@ func open_chest(i:int)->bool:
 	var c:Dictionary=Dungeon.CHESTS[i]
 	if position.distance_to(point(c.pos))>0.85:return false
 	dungeon_chests.append(i)
-	gold+=int(c.gold)
+	gold=mini(1000000,gold+int(c.gold))
 	grant_item(int(c.loot),true)
 	return true
 
@@ -2041,16 +2041,17 @@ func win(e:Dictionary)->String:
 	else:
 		defeated.append(id)
 		grant_item(int(Loot.WORLD_DROPS[id]),true)
-	gold+=int(e.gold)
+	var credited_gold:int=mini(1000000-gold,int(e.gold))
+	gold+=credited_gold
 	battle=-1
 	var before:int=level
-	gain_xp(int(e.xp))
+	var credited_xp:int=gain_xp(int(e.xp))
 	if not in_dungeon or level>before or dungeon_cleared(dungeon) or Dungeon.is_boss(Dungeon.from_battle(id)):
 		heal()
 	else:
 		for i in party:hp[i]=mini(max_hp(i),maxi(1,int(hp[i]))+roundi(max_hp(i)*.27))
 	advance_quest()
-	result="Zwycięstwo! +%d złota, +%d EXP"%[e.gold,e.xp]
+	result="Zwycięstwo! +%d złota, +%d EXP"%[credited_gold,credited_xp]
 	if last_loot>=0:result+=" • "+Loot.ITEMS[last_loot].name+" („"+Kit.label(last_roll)+"”)"
 	else:result+=" • Pełny stos łupu"
 	return result
@@ -2199,23 +2200,23 @@ func lose()->String:
 func advance_quest():
 	if quest==0 and gathered.size()>=2:
 		quest=1
-		gold+=25
+		gold=mini(1000000,gold+25)
 	if quest==1 and defeated.has(0):
 		quest=2
-		wood+=20
-		stone+=15
+		wood=mini(1000000,wood+20)
+		stone=mini(1000000,stone+15)
 	if quest==2 and defeated.has(3):
 		quest=3
-		gold+=100
+		gold=mini(1000000,gold+100)
 	if quest==3 and defeated.has(7):
 		quest=4
-		gold+=150
+		gold=mini(1000000,gold+150)
 	if quest==4 and defeated.has(11):
 		quest=5
-		gold+=300
+		gold=mini(1000000,gold+300)
 	if quest==5 and defeated.has(15):
 		quest=6
-		gold+=400
+		gold=mini(1000000,gold+400)
 
 func side_ready(i:int)->bool:
 	if i<0 or i>=4:return false
@@ -2231,28 +2232,34 @@ func interact_npc()->int:
 		return 1
 	if sidequests[region]==1 and side_ready(region):
 		sidequests[region]=2
-		gold+=int(REGIONS[region].reward)
-		points+=1
+		gold=mini(1000000,gold+int(REGIONS[region].reward))
+		points=mini(1000000,points+1)
 		return 2
 	return 0
 
-func gain_xp(amount:int):
-	xp+=amount
-	while xp>=level*45:
+func gain_xp(amount:int)->int:
+	# The serialized fields are bounded. Award what fits, then apply real
+	# level-up thresholds without ever creating an unloadable save.
+	var credited:int=clampi(amount,0,1000000)
+	xp+=credited
+	while level<1000000 and xp>=level*45:
 		xp-=level*45
 		level+=1
-		points+=2
+		points=mini(1000000,points+2)
+	var overflow:int=maxi(0,xp-1000000)
+	xp-=overflow
+	return maxi(0,credited-overflow)
 
 func discover(i:int)->bool:
 	if dungeon>=0 or i<0 or i>=DISCOVERIES.size() or discovery_region(i)!=region or battle>=0 or discovered.has(i):return false
 	if position.distance_to(point(DISCOVERIES[i].pos))>1.5:return false
 	var reward:Array=DISCOVERIES[i].reward
-	gold+=int(reward[0])
-	wood+=int(reward[1])
-	stone+=int(reward[2])
+	gold=mini(1000000,gold+int(reward[0]))
+	wood=mini(1000000,wood+int(reward[1]))
+	stone=mini(1000000,stone+int(reward[2]))
 	var before:int=level
 	gain_xp(int(reward[3]))
-	points+=int(reward[4])
+	points=mini(1000000,points+int(reward[4]))
 	if level>before:heal()
 	discovered.append(i)
 	return true

@@ -1,5 +1,6 @@
 extends Node2D
 const Village=preload("res://scripts/settlement_data.gd")
+const DisplayPrefs=preload("res://scripts/display_settings.gd")
 const Kit=preload("res://scripts/gear_variants.gd")
 const Classes=preload("res://scripts/class_tree.gd")
 const Campaign=preload("res://scripts/campaign.gd")
@@ -10,6 +11,7 @@ const Backup=preload("res://scripts/save_backup.gd")
 const Frontier=preload("res://scripts/frontier_data.gd")
 const Brain=preload("res://scripts/tactical_ai.gd")
 const Motion=preload("res://scripts/nav_motion.gd")
+const Controller=preload("res://scripts/controller_input.gd")
 const FX=preload("res://scripts/arena_fx.gd")
 const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
@@ -48,6 +50,7 @@ var state=Campaign.new()
 var camera=Vector2(4,4)
 var target=Vector2(4,4)
 var buttons:Array=[]
+var controller=Controller.new()
 var modal:String=""
 var clock:float=0.0
 var battle_timer:float=0.0
@@ -73,6 +76,11 @@ var ng_available:bool=false
 var ng_message:String=""
 var endgame_return:bool=false
 
+var display_prefs=DisplayPrefs.new()
+var style_cache:Dictionary={}
+var text_fit_cache:Dictionary={}
+var decor_window:Vector4i=Vector4i(-999,-999,-999,-999)
+var decor_list:Array=[]
 var update_checker:Node
 var update_status:String=""
 var update_url:String=""
@@ -137,6 +145,7 @@ const ROUTES=[
 
 func _ready():
 	texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+	display_prefs.apply()
 	build_decorations()
 	update_checker=preload("res://scripts/update_check.gd").new()
 	add_child(update_checker)
@@ -161,6 +170,7 @@ func _ready():
 	state.reveal_world()
 	if slot_blocked:refresh_slots();modal="slots"
 	elif first_open:start_prologue(false)
+	else:print("EMBER_RESTORED_SLOT_%d_DEFEATED_%d"%[saves.active_slot+1,state.defeated.size()])
 	print("EMBER_BOOT_READY")
 	queue_redraw()
 
@@ -226,7 +236,9 @@ func open_slot(i:int):
 	print("EMBER_SAVE_SLOT_"+str(saves.active_slot+1))
 	first_open=opened.status=="new"
 	if first_open:start_prologue(false)
-	else:modal=""
+	else:
+		modal=""
+		print("EMBER_RESTORED_SLOT_%d_DEFEATED_%d"%[saves.active_slot+1,state.defeated.size()])
 
 func start_prologue(replay:bool):
 	prologue_scene=0;prologue_elapsed=0;prologue_paused=false;prologue_replay=replay
@@ -252,14 +264,14 @@ func draw_prologue():
 	var tex:Texture2D=Prologue.ART[prologue_scene]
 	var progress:float=clampf(prologue_elapsed/float(slide.duration),0,1)
 	var size:Vector2=tex.get_size()
-	var zoom:float=1.02+progress*.10
+	var zoom:float=1.02 if display_prefs.values.reduced_motion else 1.02+progress*.10
 	var crop:Vector2=size/zoom
-	var offset:Vector2=(size-crop)*Vector2(.20+progress*.55,.40)
+	var offset:Vector2=(size-crop)*Vector2(.5 if display_prefs.values.reduced_motion else .20+progress*.55,.40)
 	draw_texture_rect_region(tex,Rect2(0,0,1280,720),Rect2(offset,crop))
 	for j in 32:
 		draw_rect(Rect2(0,385+j*8,1280,9),Color(.035,.025,.055,float(j)/32*.96))
 	draw_rect(Rect2(0,641,1280,159),Color("#15121c"))
-	var fade:float=clampf(prologue_elapsed/.6,0,1)
+	var fade:float=1.0 if display_prefs.values.reduced_motion else clampf(prologue_elapsed/.6,0,1)
 	draw_rect(Rect2(0,0,1280,470),Color(0,0,0,(1-fade)*.35))
 	heading_center(slide.title,Rect2(100,456,1080,52),29,GOLD)
 	wrapped(slide.text,Vector2(132,528),1016,21,PAPER,28)
@@ -339,7 +351,7 @@ func _process(dt):
 	elif modal=="" and state.battle<0 and state.dungeon>=0:
 		move_dungeon(dt)
 	elif modal=="" and state.battle<0:
-		var stick=Vector2(Input.get_joy_axis(0,JOY_AXIS_LEFT_X),Input.get_joy_axis(0,JOY_AXIS_LEFT_Y))
+		var stick=controller.movement()
 		if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): stick.y-=1
 		if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): stick.y+=1
 		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): stick.x-=1
@@ -525,7 +537,7 @@ func set_dungeon_target(p:Vector2):
 func move_dungeon(dt:float):
 	if state.dungeon<0 or state.battle>=0 or not arena_anim.is_empty():return
 	if dungeon_nav==null:setup_dungeon()
-	var stick=Vector2(Input.get_joy_axis(0,JOY_AXIS_LEFT_X),Input.get_joy_axis(0,JOY_AXIS_LEFT_Y))
+	var stick=controller.movement()
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):stick.y-=1
 	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):stick.y+=1
 	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):stick.x-=1
@@ -585,15 +597,24 @@ func shape(p:Vector2,r:Vector2,c:Color):
 	poly([p+Vector2(0,-r.y),p+Vector2(r.x,0),p+Vector2(0,r.y),p+Vector2(-r.x,0)],c)
 
 func box(r:Rect2,c:Color,edge:Color=Color("#9a8668"),radius:int=16):
-	var panel=StyleBoxFlat.new()
-	panel.bg_color=c.lerp(Color("#201b25"),0.55)
-	panel.border_color=edge.lerp(Color("#b39a75"),0.32)
-	panel.set_border_width_all(2)
-	panel.set_corner_radius_all(mini(radius,floori(r.size.y*0.40)))
-	if r.size.y>=38:
-		panel.shadow_size=4
-		panel.shadow_color=Color(0,0,0,0.28)
-		panel.shadow_offset=Vector2(0,3)
+	# Reuse immutable style resources. Cache is bounded and size-independent
+	# except for the effective corner radius and shadow switch.
+	var rad:int=mini(radius,floori(r.size.y*.40))
+	var contrast:bool=display_prefs.values.high_contrast
+	var key:Array=[c,edge,rad,r.size.y>=38,contrast]
+	var panel:StyleBoxFlat=style_cache.get(key)
+	if panel==null:
+		panel=StyleBoxFlat.new()
+		panel.bg_color=c.lerp(Color("#120f18" if contrast else "#201b25"),.75 if contrast else .55)
+		panel.border_color=edge.lerp(Color("#fff0b0" if contrast else "#b39a75"),.55 if contrast else .32)
+		panel.set_border_width_all(3 if contrast else 2)
+		panel.set_corner_radius_all(rad)
+		if r.size.y>=38:
+			panel.shadow_size=4
+			panel.shadow_color=Color(0,0,0,.28)
+			panel.shadow_offset=Vector2(0,3)
+		if style_cache.size()>=256:style_cache.clear()
+		style_cache[key]=panel
 	draw_style_box(panel,r)
 	if r.size.x>=180 and r.size.y>=85:
 		# Engraved inset lines and four beveled brass corner lozenges.
@@ -605,7 +626,7 @@ func box(r:Rect2,c:Color,edge:Color=Color("#9a8668"),radius:int=16):
 			shape(point,Vector2(2,2),INK)
 
 func heading(s:String,p:Vector2,size:int=24,c:Color=GOLD):
-	draw_string(HEADING,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,c)
+	draw_string(HEADING,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,display_prefs.text_color(c))
 
 func heading_center(s:String,r:Rect2,size:int=20,c:Color=GOLD):
 	var w:float=HEADING.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
@@ -646,7 +667,7 @@ func radial_button(id:String,p:Vector2,label:String,icon_i:int,active:bool=true,
 	if active:buttons.append({"id":id,"rect":Rect2(p-Vector2(67,47),Vector2(134,126))})
 
 func txt(s:String,p:Vector2,size:int=20,c:Color=PAPER):
-	draw_string(font,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,c)
+	draw_string(font,p,s,HORIZONTAL_ALIGNMENT_LEFT,-1,size,display_prefs.text_color(c))
 
 func signed_stat(n:int)->String:
 	return ("+" if n>0 else "")+str(n)
@@ -672,12 +693,13 @@ func centered(s:String,r:Rect2,size:int=20,c:Color=PAPER):
 
 func button(id:String,r:Rect2,label:String,active:bool=true,accent:bool=false):
 	box(r,Color("#6c3437") if accent and active else Color("#373039") if active else Color("#252630"),GOLD if accent and active else Color("#9a8668") if active else Color("#4b4750"),mini(26,floori(r.size.y/2)))
-	centered(label,r,19,Color("#efe4cb") if active else Color("#9c98a0"))
+	fitted(label,r,19,Color("#efe4cb") if active else Color("#9c98a0"))
 	if active: buttons.append({"id":id,"rect":r})
 
 func hpbar(p:Vector2,w:float,value:float,c:Color=Color("#8fd186")):
-	draw_rect(Rect2(p,Vector2(w,7)),Color("#171a20"))
-	draw_rect(Rect2(p,Vector2(w*clampf(value,0,1),7)),c)
+	var h:int=9 if display_prefs.values.high_contrast else 7
+	draw_rect(Rect2(p,Vector2(w,h)),Color("#171a20"))
+	draw_rect(Rect2(p,Vector2(w*clampf(value,0,1),h)),display_prefs.text_color(c))
 
 var road_cells:Array=[{}, {}, {}, {}, {}, {}]
 
@@ -759,20 +781,25 @@ func make_chunk(cx:int,cy:int,r:int)->Array:
 	return props
 
 func local_decorations()->Array:
+	var window=Vector4i(floori((camera.x-15)/Frontier.CHUNK),floori((camera.y-15)/Frontier.CHUNK),floori((camera.x+15)/Frontier.CHUNK),floori((camera.y+15)/Frontier.CHUNK))
 	if chunk_realm!=state.region:
 		chunk_realm=state.region
 		chunk_cache.clear()
+		decor_window=Vector4i(-999,-999,-999,-999)
+	if window==decor_window and not chunk_cache.is_empty():return decor_list
 	var current:Dictionary={}
 	var result:Array=[]
-	for cy in range(floori((camera.y-15)/Frontier.CHUNK),floori((camera.y+15)/Frontier.CHUNK)+1):
-		for cx in range(floori((camera.x-15)/Frontier.CHUNK),floori((camera.x+15)/Frontier.CHUNK)+1):
+	for cy in range(window.y,window.w+1):
+		for cx in range(window.x,window.z+1):
 			var key=Vector2i(cx,cy)
 			var props:Array=chunk_cache.get(key,[])
 			if not chunk_cache.has(key):props=make_chunk(cx,cy,state.region)
 			current[key]=props
 			result.append_array(props)
 	chunk_cache=current
-	return result
+	decor_window=window
+	decor_list=result
+	return decor_list
 
 func grass_cell(x:int,y:int):
 	var p=iso(Vector2(x,y))
@@ -800,6 +827,7 @@ func ambient_color()->Color:
 	return [Color("#f9e9d8"),Color("#d9e8fc"),Color("#f7d8cb"),Color("#c1d9ce"),Color("#e4a77b"),Color("#9a9ee9")][state.region]
 
 func glow(p:Vector2,radius:float,color:Color):
+	if display_prefs.values.reduced_motion:return
 	var size=Vector2(radius*2,radius*0.88)
 	draw_texture_rect(LIGHT_ART,Rect2(p-size/2,size),false,color)
 
@@ -811,15 +839,18 @@ func torch(p:Vector2):
 	draw_rect(Rect2(q+Vector2(-1,-30),Vector2(1,28)),Color("#937052"))
 	draw_rect(Rect2(q+Vector2(-6,-34),Vector2(12,5)),Color("#352a2a"))
 	draw_rect(Rect2(q+Vector2(-4,-38),Vector2(8,7)),Color("#cb6b36"))
-	var y:float=roundf(sin(clock*8+p.x)*2)
+	var y:float=0.0 if display_prefs.values.reduced_motion else roundf(sin(clock*8+p.x)*2)
 	draw_rect(Rect2(q+Vector2(-3,-43+y),Vector2(6,9-y)),Color("#f7af52"))
 	draw_rect(Rect2(q+Vector2(-1,-45+y),Vector2(3,8-y)),Color("#ffdd90"))
-	for k in range(3):
+	for k in range(0 if display_prefs.values.reduced_motion else 3):
 		var life:float=fposmod(clock*0.75+k*0.31+p.x,1.0)
 		var ember=q+Vector2(roundf(sin(life*7+k)*4),-43-roundf(life*18))
 		draw_rect(Rect2(ember,Vector2(2,2)),Color(1.0,0.65,0.25,1.0-life))
 
 func atmosphere(front:bool):
+	if display_prefs.values.reduced_motion:
+		if front:draw_texture_rect(VIGNETTE_ART,Rect2(0,0,1280,800),false)
+		return
 	# Fog remains translucent and behind UI, with region-specific tint.
 	var fog:Color=[Color(0.65,0.78,0.82,0.62),Color(0.75,0.86,1.0,0.85),Color(0.88,0.55,0.48,0.42),Color(.52,.78,.70,.70),Color(.89,.59,.35,.55),Color(.48,.46,.91,.65)][state.region]
 	if front:
@@ -852,7 +883,7 @@ func draw_world_labels():
 		if r.position.y<92 or r.end.y>650:continue
 		placed.append(r)
 		box(r,label.bg,label.edge,4)
-		centered(label.value,r,label.size)
+		fitted(label.value,r,label.size)
 
 func tree(p:Vector2,k:int=0):
 	if state.region==4:
@@ -1018,11 +1049,19 @@ func effect_text(effects:Dictionary,limit:int=3)->String:
 	return " · ".join(out)
 
 func fitted(s:String,r:Rect2,size:int=18,c:Color=PAPER):
-	while size>10 and font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:size-=1
-	if font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:
-		while not s.is_empty() and font.get_string_size(s+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:s=s.left(-1)
-		s+="…"
-	centered(s,r,size,c)
+	size=clampi(display_prefs.label_size(size),10,maxi(10,int(r.size.y*.71)))
+	var key:Array=[s,int(r.size.x),size]
+	var value:Array=text_fit_cache.get(key,[])
+	if value.is_empty():
+		var label:String=s
+		while size>10 and font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:size-=1
+		if font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:
+			while not label.is_empty() and font.get_string_size(label+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>r.size.x-6:label=label.left(-1)
+			label+="…"
+		value=[label,size]
+		if text_fit_cache.size()>=512:text_fit_cache.clear()
+		text_fit_cache[key]=value
+	centered(value[0],r,value[1],c)
 
 func arena_value(before:int,mid:int,after:int)->int:
 	if arena_anim.is_empty():return after
@@ -1042,6 +1081,14 @@ func shown_foe_hp(i:int)->int:
 func draw_actor_fx(group:bool,count:int):
 	if arena_anim.is_empty():return
 	var a:Dictionary=arena_anim
+	if display_prefs.values.reduced_motion:
+		if a.kind==3 and not a.get("enemy_only",false):
+			centered("BLOK",Rect2(arena_hero_pos(a.actor)+Vector2(-58,-62),Vector2(116,28)),22,GOLD)
+		elif not a.get("enemy_only",false) and int(a.damage)>0:
+			centered("−"+str(a.damage),Rect2(arena_foe_pos(a.target,count if group else 0)+Vector2(-48,-65),Vector2(96,28)),20,GOLD)
+		for hero in a.counter_damage:
+			centered("−"+str(a.counter_damage[hero]),Rect2(arena_hero_pos(int(hero))+Vector2(-40,-43),Vector2(80,28)),19,Color("#ffad94"))
+		return
 	var origin:Vector2=arena_hero_pos(a.actor)
 	var aim:Vector2=arena_foe_pos(a.target,count if group else 0)
 	var style:String=a.style
@@ -1168,7 +1215,7 @@ func draw_arena():
 		var recoil:float=0
 		if animating and arena_anim.counter_damage.has(i) and arena_time+(.45 if arena_anim.get("enemy_only",false) else 0.0)>=1.04:recoil=sin((arena_time-1.04)*24)*5
 		var lunge:float=sin(clampf((visual_time-.10)/.29,0,1)*PI)*18 if animating and picked and FX.melee(arena_anim.style) else 0.0
-		unit(Vector2(x+45+recoil+lunge,y+91),i,0,false,.76,1.0)
+		unit(Vector2(x+45+(0.0 if display_prefs.values.reduced_motion else recoil+lunge),y+91),i,0,false,.76,1.0)
 		txt(Campaign.HEROES[i].name,Vector2(x+86,y+30),18,GOLD if active else Color("#9c98a0"))
 		txt(("FRONT" if state.front_rank(i) else "TYŁ")+" • ATK "+str(state.attack(i)),Vector2(x+78,y+54),13)
 		txt("OBR "+str(state.defense(i))+"  SPD "+str(state.hero_speed(i)),Vector2(x+79,y+76),12)
@@ -1198,7 +1245,7 @@ func draw_arena():
 			var recoil:float=0.0
 			if animating and n==chosen_target and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*8
 			if animating and n==arena_anim.counter_foe and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*23
-			draw_role_foe(f,center_p+Vector2(recoil,0),.74 if compact else 1.10,-1.0)
+			draw_role_foe(f,center_p+Vector2(0.0 if display_prefs.values.reduced_motion else recoil,0),.74 if compact else 1.10,-1.0)
 			if not alive:draw_rect(Rect2(x,y,w,h),Color(0,0,0,.62))
 			var speed:String=" / SPD "+str(state.foe_speed(n)) if state.initiative_mode and state.battle>=0 and alive else ""
 			var title:String=str(n+1)+" • "+("CEL" if selected else "ŻYJE" if alive else "POKONANY")+speed
@@ -1228,12 +1275,12 @@ func draw_arena():
 		if not animating and state.battle>=0:
 			var role:String=state.foe_role(0)
 			fitted(role_name(role)+(" • faza "+str(current_phase) if current_phase>0 else ""),Rect2(752,113,480,32),18,role_color(role))
-		var bob:float=roundf(sin(clock*2)*4)
+		var bob:float=0.0 if display_prefs.values.reduced_motion else roundf(sin(clock*2)*4)
 		var recoil:float=0
 		if animating and arena_time>=.36 and arena_time<.62:recoil=sin((arena_time-.36)*20)*14
 		if animating and arena_anim.counter and visual_time>=.58 and visual_time<1.10:recoil-=sin((visual_time-.58)/.52*PI)*18
-		var art_pos:Vector2=enemy_pos+Vector2(recoil,0)
-		if current_phase>0:
+		var art_pos:Vector2=enemy_pos+Vector2(0.0 if display_prefs.values.reduced_motion else recoil,0)
+		if current_phase>0 and not display_prefs.values.reduced_motion:
 			FX.glow(self,art_pos-Vector2(0,50),95,Color("#f1a86c") if current_phase==1 else Color("#f07776") if current_phase==2 else Color("#cd82ff"),.55+.18*sin(clock*4))
 			for j in current_phase:draw_arc(art_pos-Vector2(0,49),70+j*16,-PI,0,32,Color("#dca276"),2,true)
 		if Dungeon.is_battle(display_battle):
@@ -1272,7 +1319,7 @@ func draw_arena():
 
 	draw_actor_fx(group,foe_count)
 	box(Rect2(20,564,1240,216),Color("#231e29"),GOLD,22)
-	centered(arena_anim.label if animating else state.result,Rect2(34,570,1212,34),18,PAPER)
+	fitted(arena_anim.label if animating else state.result,Rect2(34,570,1212,34),18,PAPER)
 	var i:int=int(arena_anim.actor) if animating else selected_fighter
 	if i>=0:
 		heading(Campaign.HEROES[i].name,Vector2(40,634),22,GOLD)
@@ -1371,7 +1418,27 @@ func finish_battle_animation():
 	if state.result.begins_with("Zwycięstwo"):print("EMBER_BATTLE_WON")
 	save_game()
 
+func _controller_context()->String:
+	if modal=="prologue":return "prologue"
+	if state.battle>=0 or not arena_anim.is_empty():return "combat:"+str(state.battle)
+	return modal if not modal.is_empty() else "world"
+
 func _draw():
+	_draw_game()
+	var context:String=_controller_context()
+	controller.sync(buttons,context)
+	if not controller.visible:return
+	if not controller.focus_id.is_empty():
+		var r:Rect2=controller.focus_rect.grow(3)
+		draw_rect(r,Color("#101820"),false,7.0)
+		draw_rect(r,Color("#93e7dc"),false,3.0)
+		for corner in [r.position,r.end,Vector2(r.end.x,r.position.y),Vector2(r.position.x,r.end.y)]:
+			draw_circle(corner,4.0,Color("#e8fff3"))
+	var banner=Rect2(110,779,1060,20)
+	draw_rect(banner,Color("#121a22ee"))
+	fitted(controller.hint(context),banner,14,Color("#b5efde"))
+
+func _draw_game():
 	buttons=[]
 	if modal=="prologue":
 		draw_prologue();return
@@ -2910,15 +2977,32 @@ func draw_modal():
 				txt(d.desc,Vector2(231,y+57),16)
 				txt("HP %d%% • ATK %d%% • łupy zł/EXP %d%%"%[roundi(d.hp*100),roundi(d.atk*100),roundi(d.reward*100)],Vector2(231,y+82),15)
 				button("difficulty:"+str(i),Rect2(837,y+20,211,61),"Wybrany" if state.difficulty==i else "Wybierz",state.difficulty!=i and (i>=1 or state.ng_plus_tier==0),true)
+		"display_settings":
+			heading("Ekran i dostępność",Vector2(214,157),29,GOLD)
+			button("help",Rect2(842,110,132,44),"Pomoc")
+			var settings:Array=[
+				["fps","Płynność","30 FPS oszczędza energię; 60 FPS zapewnia płynniejszy ruch.","%d FPS"%display_prefs.values.fps],
+				["motion","Ograniczone efekty","Mniej mgły, błysków, ruchu kamery i animacji ciosów; bez zmian walki.","WŁ." if display_prefs.values.reduced_motion else "WYŁ."],
+				["contrast","Wysoki kontrast","Jaśniejsze napisy, wyraźniejsze obramowania i paski HP.","WŁ." if display_prefs.values.high_contrast else "WYŁ."],
+				["labels","Większe etykiety","Powiększa napisy przycisków i dopasowuje je do miejsca.","WŁ." if display_prefs.values.large_labels else "WYŁ."]]
+			for i in settings.size():
+				var entry:Array=settings[i]
+				var y:float=207+i*109
+				box(Rect2(214,y,852,100),Color("#302a34"),GOLD,12)
+				heading(entry[1],Vector2(232,y+29),21,GOLD)
+				wrapped(entry[2],Vector2(232,y+56),570,16,PAPER,21)
+				button("display_"+entry[0],Rect2(830,y+18,212,64),entry[3],true,true)
+			fitted("Ustawienia urządzenia są niezależne od wszystkich slotów kampanii.",Rect2(214,649,852,32),16,GOLD)
 		"help":
 			heading("Jak grać",Vector2(234,167),29,GOLD)
 			button("slots",Rect2(842,110,132,44),"Zapisy")
 			button("difficulty",Rect2(445,110,190,44),"Trudność",state.battle<0,true)
 			button("backup",Rect2(650,110,174,44),"Kopia zapisu",state.battle<0)
 			for j in 7:
-				txt(["Dotknij terenu, aby wędrować. Na PC także WASD i strzałki.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","W walce wybieraj cel, atak lub blok; kolejność zależy od SPD.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","Odkryj wejścia do lochów. Dotknij korytarza lub skrzyni.","Wersja 2.4.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
-			button("prologue_replay",Rect2(234,535,300,42),"Obejrzyj prolog")
-			button("endgame",Rect2(548,535,515,42),"Próby i Nowa Gra+",true,state.endgame_unlocked())
+				txt(["Dotyk: wędruj. Pad: lewy drążek, D-pad i A. PC: WASD.","Złote znaczniki wskazują złoża; czerwone punkty — wrogów.","Podejdź do zasobu, by go zebrać. Walka rozpoczyna się z bliska.","Walka: SPD ustala tury. Pad: X atak, Y zdolność, RB blok.","Po wygranej zdobywasz EXP. Zbadaj technologie w osadzie.","LB: zdolność broni. START: pomoc lub zatrzymanie AUTO.","Wersja 2.5.0-alpha • Podpisane aktualizacje"][j],Vector2(234,235+j*47),20)
+			button("prologue_replay",Rect2(234,535,220,42),"Obejrzyj prolog")
+			button("display_settings",Rect2(466,535,234,42),"Ekran i efekty")
+			button("endgame",Rect2(712,535,351,42),"Próby i Nowa Gra+",true,state.endgame_unlocked())
 			button("close",Rect2(234,585,270,62),"Wróć do gry",true,true)
 			button("updates",Rect2(516,585,310,62),"Sprawdź aktualizacje",not update_checker.checking and not update_checker.downloading)
 			if update_checker.downloading:
@@ -2932,6 +3016,11 @@ func draw_modal():
 			txt(update_status,Vector2(234,674),15,GOLD)
 
 func _input(event):
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		var command:String=controller.handle(event,buttons,_controller_context(),state.auto_battle)
+		if not command.is_empty():action(command)
+		queue_redraw()
+		return
 	var p:Vector2
 	if event is InputEventScreenTouch:
 		if not event.pressed:return
@@ -2946,6 +3035,7 @@ func _input(event):
 		if state.battle<0 and arena_anim.is_empty():modal="" if modal!="" else "help"
 		return
 	else: return
+	controller.reset_focus()
 	for j in range(buttons.size()-1,-1,-1):
 		var b:Dictionary=buttons[j]
 		if b.rect.has_point(p):
@@ -3065,6 +3155,16 @@ func action(id:String):
 			modal=""
 			first_open=false
 			save_game()
+		"display_settings":modal="display_settings"
+		"display_fps","display_motion","display_contrast","display_labels":
+			if modal!="display_settings":return
+			var key:String={"display_fps":"fps","display_motion":"reduced_motion","display_contrast":"high_contrast","display_labels":"large_labels"}[id]
+			var value=(30 if display_prefs.values.fps==60 else 60) if key=="fps" else not display_prefs.values[key]
+			if display_prefs.set_value(key,value):
+				display_prefs.apply()
+				style_cache.clear();text_fit_cache.clear()
+				print("EMBER_DISPLAY_SETTING_"+key+"_"+str(value))
+			else:tell("Nie udało się zapisać ustawienia.")
 		"help": modal="help"
 		"difficulty":modal="difficulty"
 		"attributes":modal="attributes"
