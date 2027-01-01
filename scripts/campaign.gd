@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure simulation; the renderer never changes combat rules.
-const VERSION = 7
+const VERSION = 9
+const Tactics=preload("res://scripts/tactics_data.gd")
 const Chronicle=preload("res://scripts/chronicle_data.gd")
 const Story=preload("res://scripts/story_data.gd")
 const Economy=preload("res://scripts/economy_data.gd")
@@ -326,7 +327,164 @@ var enemy_hp:int=0
 var turn:int=0
 var result:String=""
 # Combat state is encounter-local. The saved v4 campaign remains compatible.
-var auto_skills:bool=true
+var auto_skills:bool=true # Legacy save preference; manual tactical UI always chooses explicitly.
+var difficulty:int=1
+var attributes:Array=[]
+const ATTRIBUTE_CAP:int=10
+
+func attribute(hero:int,stat:int)->int:
+	return int(attributes[hero*6+stat])
+
+func allocate_attribute(hero:int,stat:int)->bool:
+	if battle>=0 or hero<0 or hero>=HEROES.size() or not owned.has(hero) or stat<0 or stat>=6 or points<1 or attribute(hero,stat)>=ATTRIBUTE_CAP:return false
+	points-=1
+	attributes[hero*6+stat]+=1
+	if stat==2 and hp[hero]>0:hp[hero]=mini(max_hp(hero),int(hp[hero])+12)
+	return true
+
+func attribute_attack(i:int)->int:
+	return attribute(i,0)*(2 if i in [0,4,5] else 1)+attribute(i,1)*(2 if i in [1,7] else 0)+attribute(i,3)*(2 if i in [2,3,6,8,9] else 0)
+
+func defense(i:int)->int:
+	return int(HEROES[i].def)+item_stat(i,"def")+floori(attribute(i,1)/2.0)
+
+func critical_chance(i:int)->int:
+	return 3*attribute(i,5)
+
+var last_actor:int=-1
+var actions_in_round:int=0
+var action_budget:int=1
+var weapon_cooldowns:Array=[]
+var acted_heroes:Array=[]
+var action_count:int=0
+var last_weapon:int=-1
+var last_counter:bool=false
+var last_critical:bool=false
+
+func set_difficulty(i:int)->bool:
+	if battle>=0 or i<0 or i>=Tactics.DIFFICULTIES.size():return false
+	difficulty=i
+	return true
+
+func alive_heroes()->Array:
+	return party.filter(func(i):return hp[i]>0)
+
+func next_budget()->int:
+	return maxi(1,alive_heroes().size()-int(Tactics.DIFFICULTIES[difficulty].speed))
+
+func can_act(i:int)->bool:
+	if battle<0 or i<0 or i>=HEROES.size() or not party.has(i) or hp[i]<=0:return false
+	return i!=last_actor or alive_heroes().size()==1
+
+func weapon_skill(i:int)->Dictionary:
+	if i<0 or i>=HEROES.size():return {}
+	return Tactics.WEAPON_SKILLS.get(int(equipment[i*3]),{})
+
+func can_use_action(i:int,kind:int)->bool:
+	if not can_act(i):return false
+	match kind:
+		0:return true
+		1:return cooldowns[i]==0
+		2:return not weapon_skill(i).is_empty() and weapon_cooldowns[i]==0
+	return false
+
+func cast_weapon(i:int)->int:
+	var weapon:int=equipment[i*3]
+	weapon_cooldowns[i]=int(Tactics.WEAPON_SKILLS[weapon].cd)
+	last_weapon=weapon
+	match weapon:
+		1:return roundi(attack(i)*.75)
+		2:
+			apply_status("burn",3,14+roundi(attack(i)*.2))
+			return 14
+		3:
+			apply_status("vulnerable",2,8)
+			return roundi(attack(i)*.55)+8
+		4:
+			apply_status("slow",2,20)
+			return roundi(attack(i)*.40)
+		5:
+			hp[i]=mini(max_hp(i),int(hp[i])+roundi(attack(i)*.55)+8)
+			return roundi(attack(i)*.95)
+	return 0
+
+func enemy_intent()->String:
+	if battle<0:return ""
+	var e:Dictionary=enemy_data(battle)
+	var n:int=turn+1
+	if e.pattern=="tide":
+		if n%4==0:return "Przypływ • cała drużyna"
+		if n%4==2:return "Topiel • wysysanie zdrowia"
+	if e.pattern=="inferno" and n%5==0:return "Pożoga • cała drużyna"
+	if e.pattern in ["cleave","blizzard","inferno"] and n%3==0:return "Fala • cała drużyna"
+	if e.pattern=="drain" and n%3==0:return "Wysysanie zdrowia"
+	if e.pattern=="guard" and n%3==0:return "Osłona i kontratak"
+	if e.pattern in ["frost","blizzard"] and n%4==0:return "Mróz • osłabione ataki"
+	return "Cios w pierwszą linię"
+
+func take_action(i:int,kind:int)->bool:
+	if not can_use_action(i,kind):return false
+	var e:Dictionary=enemy_data(battle)
+	var alive:Array=alive_heroes()
+	last_casts.clear()
+	last_weapon=-1
+	last_counter=false
+	last_critical=false
+	last_hit=0
+	var bonus:int=0
+	if kind==1:bonus=cast_skill(i,alive)+2*attribute(i,3)
+	elif kind==2:bonus=cast_weapon(i)+2*attribute(i,3)
+	var round_no:int=turn+1
+	var d:int=attack(i)+status("rally")
+	var rank:int=talents[i]
+	var first:bool=not acted_heroes.has(i)
+	if i==1 and round_no%3==0:d=d*2+rank*8
+	if i==3 and round_no%3==0:d+=18+rank*12
+	if i==4 and hp[i]<max_hp(i)/2:d+=15+rank*10
+	if i==7 and first:d*=2+rank
+	if e.pattern in ["frost","blizzard"] and round_no%4==0:d=roundi(d*.65)
+	if alive.has(9) and round_no%3==0:d+=5+int(talents[9])*3
+	if first:d+=effect_power(i,"first")
+	if round_no%3==0:d+=effect_power(i,"crit")+effect_power(i,"burn")
+	var corrosion:int=5+int(talents[8])*3 if alive.has(8) else 0
+	var armor:int=maxi(0,int(e.armor)-corrosion-status("vulnerable"))
+	if e.pattern=="guard" and round_no%3==0:armor+=10
+	var dmg:int=maxi(1,d-armor)+bonus
+	last_critical=randi_range(1,100)<=critical_chance(i)
+	if last_critical:dmg=roundi(dmg*1.5)
+	last_actor=i
+	action_count+=1
+	actions_in_round+=1
+	if first:acted_heroes.append(i)
+	last_damage=dmg
+	enemy_hp=maxi(0,enemy_hp-dmg)
+	var drain:int=effect_power(i,"leech")
+	if drain>0:hp[i]=mini(max_hp(i),int(hp[i])+mini(dmg,drain))
+	var name:String=HEROES[i].name+" • "+("Atak" if kind==0 else Skills.SKILLS[i].short if kind==1 else weapon_skill(i).name)
+	result=name+" • "+str(dmg)+" obr."+(" • KRYT." if last_critical else "")
+	if enemy_hp==0:
+		win(e)
+		return true
+	for j in HEROES.size():
+		if cooldowns[j]>0 and not (kind==1 and i==j):cooldowns[j]-=1
+		if weapon_cooldowns[j]>0 and not (kind==2 and i==j):weapon_cooldowns[j]-=1
+	if actions_in_round>=action_budget:
+		turn+=1
+		actions_in_round=0
+		var dot:int=status("burn")+status("bleed")+status("poison")
+		enemy_hp=maxi(0,enemy_hp-dot)
+		last_damage+=dot
+		if enemy_hp==0:
+			win(e)
+			return true
+		last_counter=true
+		var pattern:String=enemy_response(e,alive)
+		if battle<0:return true
+		expire_statuses()
+		action_budget=next_budget()
+		result=name+" • %d obr. • Kontratak %d%s"%[last_damage,last_hit,pattern]
+	return true
+
 var cooldowns:Array=[]
 var queued_skills:Array=[]
 var last_casts:Array=[]
@@ -345,6 +503,16 @@ func reset_combat():
 	status_power.clear()
 	last_damage=0
 	last_hit=0
+	last_actor=-1
+	action_count=0
+	actions_in_round=0
+	action_budget=next_budget()
+	weapon_cooldowns.resize(HEROES.size())
+	weapon_cooldowns.fill(2)
+	acted_heroes.clear()
+	last_weapon=-1
+	last_counter=false
+	last_critical=false
 
 func can_cast(i:int)->bool:
 	return battle>=0 and i>=0 and i<HEROES.size() and party.has(i) and hp[i]>0 and cooldowns[i]==0 and not queued_skills.has(i)
@@ -374,17 +542,17 @@ func cast_skill(i:int,alive:Array)->int:
 	cooldowns[i]=int(Skills.SKILLS[i].cd)
 	last_casts.append(i)
 	match i:
-		0:apply_status("shield",2,12+rank*3+(4 if alive.has(5) else 0))
+		0:apply_status("shield",2,12+rank*3+(4 if alive.has(5) else 0)+attribute(i,4))
 		1:bonus=roundi(attack(i)*.45)+rank*4+(9 if status("bleed")>0 else 0)
-		2:heal_weakest(alive,22+rank*5+int(research[2])*4+(7 if alive.has(6) else 0)+effect_power(i,"healing"))
+		2:heal_weakest(alive,22+rank*5+int(research[2])*4+(7 if alive.has(6) else 0)+effect_power(i,"healing")+3*attribute(i,4))
 		3:apply_status("burn",3,9+rank*3+(5 if status("vulnerable")>0 else 0))
 		4:apply_status("bleed",3,7+rank*3+(5 if hp[i]<max_hp(i)/2 else 0))
 		5:
-			for j in alive:hp[j]=mini(max_hp(j),int(hp[j])+10+rank*3+effect_power(i,"healing"))
-			apply_status("shield",2,8+rank*2)
+			for j in alive:hp[j]=mini(max_hp(j),int(hp[j])+10+rank*3+effect_power(i,"healing")+3*attribute(i,4))
+			apply_status("shield",2,8+rank*2+attribute(i,4))
 		6:
 			apply_status("slow",2,12+rank*3)
-			apply_status("renew",2,8+rank*3)
+			apply_status("renew",2,8+rank*3+3*attribute(i,4))
 		7:bonus=roundi(attack(i)*.55)+rank*5+(10 if status("vulnerable")>0 else 0)
 		8:
 			apply_status("poison",3,7+rank*3)
@@ -404,13 +572,15 @@ func _init():
 	item_counts.fill(0)
 	equipment.resize(HEROES.size()*3)
 	equipment.fill(-1)
+	attributes.resize(HEROES.size()*6)
+	attributes.fill(0)
 	heal()
 
 func max_hp(i:int)->int:
-	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10+item_stat(i,"hp")
+	return int(HEROES[i].hp)+(level-1)*12+int(gear[i])*7+int(vitality[i])*14+int(research[2])*10+item_stat(i,"hp")+12*attribute(i,2)
 
 func attack(i:int)->int:
-	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")
+	return int(HEROES[i].atk)+(level-1)*3+(int(building_levels[3])-1)*3+int(gear[i])*5+int(research[0])*4+item_stat(i,"atk")+attribute_attack(i)
 
 func item_stat(hero:int,key:String)->int:
 	var total:int=0
@@ -589,7 +759,7 @@ func begin(i:int)->bool:
 	if position.distance_to(point(ENEMIES[i].pos))>float(ENEMIES[i].radius)+0.4:return false
 	battle=i
 	last_loot=-1
-	enemy_hp=ENEMIES[i].hp
+	enemy_hp=int(enemy_data(i).hp)
 	turn=0
 	reset_combat()
 	result="Do boju!"
@@ -615,14 +785,16 @@ func leave_dungeon()->bool:
 	return true
 
 func enemy_data(id:int)->Dictionary:
-	if id>=ENEMIES.size():return Dungeon.ENEMIES[id-ENEMIES.size()]
-	if id==15:
-		var e:Dictionary=ENEMIES[id].duplicate()
-		if act_claimed[2]>0:
-			if act_choices[2]==0:e.armor-=12
-			else:e.atk-=12
-		return e
-	return ENEMIES[id]
+	var e:Dictionary=(Dungeon.ENEMIES[id-ENEMIES.size()] if id>=ENEMIES.size() else ENEMIES[id]).duplicate()
+	if id==15 and act_claimed[2]>0:
+		if act_choices[2]==0:e.armor-=12
+		else:e.atk-=12
+	var diff:Dictionary=Tactics.DIFFICULTIES[difficulty]
+	e.hp=roundi(e.hp*diff.hp)
+	e.atk=roundi(e.atk*diff.atk)
+	e.gold=roundi(e.gold*diff.reward)
+	e.xp=roundi(e.xp*diff.reward)
+	return e
 
 func dungeon_cleared(i:int)->bool:
 	return dungeon_defeated.has(i*4+3)
@@ -635,7 +807,7 @@ func begin_dungeon(i:int)->bool:
 	var e:Dictionary=Dungeon.ENEMIES[i]
 	if position.distance_to(point(e.pos))>float(e.radius)+0.4:return false
 	battle=ENEMIES.size()+i
-	enemy_hp=int(e.hp)
+	enemy_hp=int(enemy_data(battle).hp)
 	turn=0
 	last_loot=-1
 	reset_combat()
@@ -723,11 +895,20 @@ func fight_round()->String:
 	last_damage=damage
 	enemy_hp=maxi(0,enemy_hp-damage)
 	if enemy_hp==0:return win(e)
+	var pattern:String=enemy_response(e,alive)
+	if battle<0:return result
+	for i in HEROES.size():
+		if cooldowns[i]>0 and not last_casts.has(i):cooldowns[i]-=1
+	expire_statuses()
+	result="Runda %d · %d obr.%s"%[turn,damage,pattern]
+	return result
+
+func enemy_response(e:Dictionary,alive:Array)->String:
 	var target:int=alive[0]
 	var frost:int=0
 	if turn%3==0:
 		for i in alive:frost+=effect_power(i,"frost")
-	var hit:int=maxi(1,int(e.atk)-int(HEROES[target].def)-item_stat(target,"def")-effect_power(target,"ward")-mini(25,frost)-status("shield")-status("slow"))
+	var hit:int=maxi(1,int(e.atk)-defense(target)-effect_power(target,"ward")-mini(25,frost)-status("shield")-status("slow"))
 	if alive.has(0) and turn%3==0:hit=maxi(1,roundi(hit*(0.55-float(talents[0])*0.08)))
 	last_hit=hit
 	var pattern:String=""
@@ -752,23 +933,21 @@ func fight_round()->String:
 		for i in alive:hp[i]=maxi(0,int(hp[i])-12)
 		pattern=" • pożoga"
 	if alive.has(2) and hp[2]>0 and turn%2==0:
-		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4+effect_power(2,"healing"))
+		heal_weakest(alive,18+int(talents[2])*8+int(research[2])*4+effect_power(2,"healing")+3*attribute(2,4))
 	if alive.has(5) and hp[5]>0 and turn%3==0:
 		for i in alive:
-			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4+effect_power(5,"healing"))
+			if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+8+int(talents[5])*4+int(research[2])*4+effect_power(5,"healing")+3*attribute(5,4))
 	if alive.has(6) and hp[6]>0 and turn%2==0:
-		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4+effect_power(6,"healing"))
-	if party.all(func(i): return hp[i]<=0):return lose()
+		heal_weakest(alive,22+int(talents[6])*9+int(research[2])*4+effect_power(6,"healing")+3*attribute(6,4))
+	if party.all(func(i): return hp[i]<=0):
+		lose()
+		return pattern
 	if status("renew")>0:heal_weakest(alive,status("renew"))
 	for i in alive:
 		if hp[i]>0:hp[i]=mini(max_hp(i),int(hp[i])+effect_power(i,"regen"))
 	enemy_hp=maxi(0,enemy_hp-effect_power(target,"thorns"))
-	if enemy_hp==0:return win(e)
-	for i in HEROES.size():
-		if cooldowns[i]>0 and not last_casts.has(i):cooldowns[i]-=1
-	expire_statuses()
-	result="Runda %d · %d obr.%s"%[turn,damage,pattern]
-	return result
+	if enemy_hp==0:win(e)
+	return pattern
 
 func heal_weakest(alive:Array,amount:int):
 	var best:int=-1
@@ -848,8 +1027,85 @@ func discover(i:int)->bool:
 	discovered.append(i)
 	return true
 
+var tracked_task:int=0
+
+func task_pin(i:int)->bool:
+	if i<0 or i>3 or battle>=0:return false
+	tracked_task=i
+	return true
+
+func task_place(kind:String,id:int,realm:int,goal:String)->Dictionary:
+	var pos:Vector2=NPC_POS
+	match kind:
+		"enemy":pos=point(ENEMIES[id].pos)
+		"resource":pos=point(RESOURCES[id].pos)
+		"poi":pos=point(DISCOVERIES[id].pos)
+	return {"kind":kind,"id":id,"region":realm,"pos":pos,"goal":goal,"done":false}
+
+func next_resource(realm:int,goal:String)->Dictionary:
+	for i in range(realm*8,realm*8+8):
+		if not gathered.has(i):return task_place("resource",i,realm,goal)
+	return task_place("npc",0,realm,"Wróć do "+REGIONS[realm].npc)
+
+func next_enemy(ids:Array,realm:int)->Dictionary:
+	for i in ids:
+		if not defeated.has(i):return task_place("enemy",i,realm,"Pokonaj: "+ENEMIES[i].name)
+	return task_place("npc",0,realm,"Wróć do "+REGIONS[realm].npc)
+
+func next_discovery(ids:Array,realm:int)->Dictionary:
+	for i in ids:
+		if not discovered.has(i):return task_place("poi",i,realm,"Zbadaj: "+DISCOVERIES[i].name)
+	return task_place("npc",0,realm,"Wróć do "+REGIONS[realm].npc)
+
+func act_target(realm:int)->Dictionary:
+	if act_claimed[realm]>0:return {"done":true,"goal":"Akt ukończony"}
+	if act_choices[realm]<0:return task_place("npc",0,realm,"Wybierz decyzję u "+REGIONS[realm].npc)
+	if act_ready(realm):return task_place("npc",0,realm,"Odbierz nagrodę u "+REGIONS[realm].npc)
+	var choice:int=act_choices[realm]
+	match realm:
+		0:
+			if choice==0:return next_resource(0,"Zbierz cztery złoża w Dolinie")
+			return next_enemy([0,1],0)
+		1:
+			if choice==0:return next_resource(1,"Zbierz trzy złoża w Przełęczach")
+			return next_enemy([4,5],1)
+		2:
+			if choice==1 and not [10,11].all(func(n):return discovered.has(n)):return next_discovery([10,11],2)
+			return next_enemy([10,11] if choice==0 else [11],2)
+		3:
+			if choice==1 and not [12,13,14,15].all(func(n):return discovered.has(n)):return next_discovery([12,13,14,15],3)
+			return next_enemy([12,13,14,15],3)
+	return {"done":true,"goal":"Brak dalszego celu"}
+
+func task_target(i:int)->Dictionary:
+	match i:
+		0:
+			match quest:
+				0:return next_resource(0,"Zbierz dwa złoża")
+				1:return next_enemy([0],0)
+				2:return next_enemy([1,2,3],0)
+				3:return next_enemy([4,5,6,7],1)
+				4:return next_enemy([8,9,10,11],2)
+				5,6:
+					if act_claimed[2]==0:return act_target(2)
+					if act_claimed[3]==0:return act_target(3)
+					return {"done":true,"goal":"Kampania ukończona"}
+		1:return act_target(region)
+		2:
+			if sidequests[region]==2:return {"done":true,"goal":"Zadanie ukończone"}
+			if sidequests[region]==0:return task_place("npc",0,region,"Przyjmij zadanie u "+REGIONS[region].npc)
+			if side_ready(region):return task_place("npc",0,region,"Odbierz nagrodę u "+REGIONS[region].npc)
+			var n:int=gathered.filter(func(j):return resource_region(j)==region).size()
+			if n<int(REGIONS[region].resource_count):return next_resource(region,"Zbierz złoża %d/%d"%[n,REGIONS[region].resource_count])
+			return next_enemy([region*4,region*4+1],region)
+		3:
+			for j in range(region*2,region*2+2):
+				if tale_choices[j]<0:return task_place("poi",Chronicle.TALES[j].site,region,"Opowieść: "+Chronicle.TALES[j].title)
+			return {"done":true,"goal":"Obie opowieści ukończone"}
+	return {"done":true,"goal":"Brak celu"}
+
 func snapshot()->Dictionary:
-	return {"version":VERSION,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
+	return {"version":VERSION,"tracked_task":tracked_task,"attributes":attributes.duplicate(),"difficulty":difficulty,"tale_choices":tale_choices.duplicate(),"act_choices":act_choices.duplicate(),"act_claimed":act_claimed.duplicate(),"facilities":facilities.duplicate(),"production":production,"orders":orders.duplicate(true),"completed_orders":completed_orders,"contracts":contracts.duplicate(),"order_goal":order_goal,"auto_skills":auto_skills,"gold":gold,"wood":wood,"stone":stone,"level":level,"xp":xp,"building_levels":building_levels.duplicate(),"party":party.duplicate(),"owned":owned.duplicate(),"gear":gear.duplicate(),"talents":talents.duplicate(),"vitality":vitality.duplicate(),"points":points,"research":research.duplicate(),"defeated":defeated.duplicate(),"gathered":gathered.duplicate(),"discovered":discovered.duplicate(),"item_counts":item_counts.duplicate(),"equipment":equipment.duplicate(),"dungeon":dungeon,"world_return":[world_return.x,world_return.y],"dungeon_defeated":dungeon_defeated.duplicate(),"dungeon_chests":dungeon_chests.duplicate(),"dungeon_traps":dungeon_traps.duplicate(),"hp":hp.duplicate(),"pos":[position.x,position.y],"quest":quest,"region":region,"sidequests":sidequests.duplicate()}
 
 static func valid_int(v,lo:int,hi:int)->bool:
 	return typeof(v) in [TYPE_INT,TYPE_FLOAT] and v>=lo and v<=hi and v==int(v)
@@ -916,7 +1172,17 @@ func restore(original:Dictionary)->bool:
 	if data.get("version")==6:
 		data.tale_choices=[-1,-1,-1,-1,-1,-1,-1,-1]
 		data.version=7
+	if data.get("version")==7:
+		data.difficulty=1
+		data.version=8
+	if data.get("version")==8:
+		data.attributes=[]
+		data.attributes.resize(HEROES.size()*6)
+		data.attributes.fill(0)
+		data.version=9
 	if data.get("version")!=VERSION:return false
+	if not valid_fixed(data.get("attributes"),HEROES.size()*6,0,ATTRIBUTE_CAP) or not valid_int(data.get("tracked_task",0),0,3):return false
+	if not valid_int(data.get("difficulty"),0,Tactics.DIFFICULTIES.size()-1):return false
 	if not valid_fixed(data.get("tale_choices"),Chronicle.TALES.size(),-1,1):return false
 	if not valid_fixed(data.get("act_choices"),4,-1,1) or not valid_fixed(data.get("act_claimed"),4,0,1):return false
 	for i in range(4):
@@ -967,7 +1233,7 @@ func restore(original:Dictionary)->bool:
 	if not legacy:
 		if not data.get("hp") is Array or data.hp.size()!=HEROES.size():return false
 		for i in HEROES.size():
-			var limit:int=int(HEROES[i].hp)+(int(data.level)-1)*12+int(data.gear[i])*7+int(data.vitality[i])*14+int(data.research[2])*10
+			var limit:int=int(HEROES[i].hp)+(int(data.level)-1)*12+int(data.gear[i])*7+int(data.vitality[i])*14+int(data.research[2])*10+12*int(data.attributes[i*6+2])
 			for slot in range(3):
 				var item_id:int=normalized_equipment[i*3+slot]
 				if item_id>=0:limit+=int(Loot.ITEMS[item_id].hp)
@@ -1013,6 +1279,9 @@ func restore(original:Dictionary)->bool:
 	act_choices=data.act_choices.map(func(n):return int(n))
 	act_claimed=data.act_claimed.map(func(n):return int(n))
 	tale_choices=data.tale_choices.map(func(n):return int(n))
+	difficulty=int(data.difficulty)
+	attributes=data.attributes.map(func(n):return int(n))
+	tracked_task=int(data.get("tracked_task",0))
 	position=point(data.pos)
 	battle=-1
 	auto_skills=data.get("auto_skills",true)

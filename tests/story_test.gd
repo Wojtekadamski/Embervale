@@ -11,9 +11,21 @@ func check(ok:bool,msg:String):
 func fight(c,i:int)->bool:
 	c.position=C.point(C.ENEMIES[i].pos)
 	if not c.begin(i):return false
-	for j in range(150):
+	for j in range(600):
 		if c.battle<0:break
-		c.fight_round()
+		var selected:int=-1
+		var best:float=-1
+		for hero in c.party:
+			if not c.can_act(hero):continue
+			var score:float=c.attack(hero)
+			if c.can_use_action(hero,1):score+=30 if hero in [0,2,5,6] else 20
+			if c.can_use_action(hero,2):score+=25
+			if score>best:
+				best=score
+				selected=hero
+		if selected<0:break
+		var kind:int=2 if c.can_use_action(selected,2) else 1 if c.can_use_action(selected,1) else 0
+		c.take_action(selected,kind)
 	return c.defeated.has(i)
 func invest(c):
 	for i in c.party:

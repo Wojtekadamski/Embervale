@@ -33,6 +33,21 @@ func run():
 		fail("touch did not close intro")
 		return
 	await tap(1178,48)
+	await tap(540,131)
+	if game.modal!="difficulty":
+		fail("difficulty menu")
+		return
+	await tap(936,494)
+	if game.state.difficulty!=2:
+		fail("hard difficulty selected")
+		return
+	await tap(936,381)
+	if game.state.difficulty!=1:
+		fail("normal restored")
+		return
+	await snap("difficulty")
+	await tap(1032,130)
+	await tap(1178,48)
 	await tap(735,130)
 	if game.modal!="backup":
 		fail("backup screen")
@@ -59,6 +74,17 @@ func run():
 		fail("vitality button")
 		return
 	await snap("hero")
+	game.state.points=2
+	await tap(751,131)
+	if game.modal!="attributes":
+		fail("attribute menu")
+		return
+	var before_atk:int=game.state.attack(0)
+	await tap(400,326)
+	if game.state.attribute(0,0)!=1 or game.state.attack(0)!=before_atk+2:
+		fail("real strength allocation")
+		return
+	await snap("attributes")
 	await tap(1032,130)
 	await tap(997,708)
 	if game.modal!="base":
@@ -188,7 +214,15 @@ func run():
 	if game.modal!="journal":
 		fail("journal button")
 		return
-	await tap(600,533)
+	await tap(885,131)
+	if game.modal!="tasks":
+		fail("quest journal")
+		return
+	await snap("tasks")
+	await tap(935,501)
+	if game.state.tracked_task!=2 or game.modal!="" or not game.approaching_npc:
+		fail("pin and guide to actual NPC")
+		return
 	if game.modal!="" or not game.approaching_npc:
 		fail("journal path to NPC")
 		return
@@ -269,6 +303,7 @@ func run():
 	game.state.grant_item(0)
 	game.state.grant_item(7)
 	game.state.grant_item(12)
+	game.state.grant_item(2)
 	await process_frame
 	await process_frame
 	await tap(76,710)
@@ -286,6 +321,8 @@ func run():
 		fail("equip weapon via UI")
 		return
 	await tap(1032,130)
+	# Equip rare weapon for the arena integration check.
+	game.state.equip_item(0,0,2)
 	# Enter unlocked gate by real touch. First chest is reachable through actual pathfinding.
 	game.state.position=game.state.point(preload("res://scripts/dungeon_data.gd").MAPS[0].entry)
 	game.target=game.state.position
@@ -310,33 +347,55 @@ func run():
 		return
 	await process_frame
 	await process_frame
-	await tap(1000,696)
-	if game.state.auto_skills:
-		fail("manual toggle touch")
+	game.state.enemy_hp=1000
+	var enemy_before:int=game.state.enemy_hp
+	await create_timer(1.2).timeout
+	if game.state.enemy_hp!=enemy_before or game.state.action_count!=0:
+		fail("combat must wait for input")
 		return
-	game.state.fight_round()
-	await process_frame
-	await process_frame
-	await tap(76,710)
-	if not game.state.queued_skills.has(0):
-		fail("skill portrait touch")
+	await tap(150,270)
+	await snap("turn-arena")
+	await tap(200,682)
+	if game.state.last_actor!=0 or game.state.action_count!=1:
+		fail("basic action through UI")
 		return
-	game.state.fight_round()
-	if not game.state.last_casts.has(0):
-		fail("queued skill not cast")
+	await create_timer(.40).timeout
+	await tap(365,270)
+	await tap(200,682)
+	if game.state.last_actor!=1 or game.state.action_count!=2:
+		fail("choose second hero")
 		return
-	game.flash=.42
+	await create_timer(.40).timeout
+	await tap(150,270)
+	await tap(640,682)
+	if game.state.last_casts!=[0]:
+		fail("class special through UI")
+		return
 	await snap("combat")
-	await tap(1000,696)
-	if not game.state.auto_skills:
-		fail("auto toggle touch")
+	await create_timer(.40).timeout
+	await tap(365,270)
+	await tap(200,682)
+	await create_timer(.40).timeout
+	await tap(150,270)
+	await tap(1053,682)
+	if game.state.last_weapon!=2:
+		fail("rare weapon special through UI")
 		return
-	for round_index in range(100):
-		if game.state.battle<0:break
-		game.state.fight_round()
-	if game.state.battle>=0 or not game.state.dungeon_defeated.has(0):
-		fail("dungeon encounter did not finish")
+	await snap("weapon-special")
+	await create_timer(.40).timeout
+	game.state.enemy_hp=1
+	await tap(365,270)
+	await tap(200,682)
+	if game.state.battle>=0 or game.modal!="battle_result" or not game.state.dungeon_defeated.has(0):
+		fail("victory screen after actual turn")
 		return
+	await snap("victory")
+	await tap(640,610)
+	if game.modal!="":
+		fail("return from victory to dungeon")
+		return
+	game.arena_id=-1
+	game.selected_fighter=-1
 	game.state.position=Vector2(3,3)
 	game.target=game.state.position
 	game.camera=game.state.position

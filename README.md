@@ -2,6 +2,15 @@
 
 Autorska gra fantasy łącząca eksplorację świata, automatyczną walkę drużynową i rozwój osady. Projekt prywatnego użytku, z publicznym kodem na GitHubie. Własny świat, bohaterowie, grafiki pixel art i fabuła — bez cudzych assetów.
 
+## 1.2.0-alpha — Taktyka i rozwój drużyny
+
+- Osobna arena walki, bez upływu tur w czasie rzeczywistym. Wybierz dowolnego żywego bohatera, podstawowy atak, zdolność klasową albo zdolność broni; nie można użyć tej samej postaci dwa razy z rzędu, chyba że jest jedyną żywą. Zdolności ładują się liczbą akcji drużyny; wrogowie odpowiadają po widocznej liczbie akcji. Przed kontratakiem widać zamiar wroga (np. fala, osłona, wysysanie). Po starciu ekran wyniku i powrót na mapę.
+- Pięć własnych specjalności rzadkich/epickich/legendarnych broni: Salwa łowcy, Krąg płomieni, Cięcie w mroku, Lodowe więzy i Pożeracz dusz. Zdolności broni mają niezależne ładowanie; działają tylko na założonej broni. Zachowane premie pasywne ekwipunku.
+- Cztery trudności wybierane w Pomoc → Trudność poza walką: Fabularny, Normalny, Trudny, Koszmar. Zmieniają realne HP/ATK wrogów, częstość kontrataku i XP/złoto. Domyślna Normalna, bez resetu zapisu.
+- W karcie bohatera → Atrybuty: Siła, Zręczność, Kondycja, Inteligencja, Mądrość, Szczęście (bazowo 10, do +10). Siła +2 ATK dla wojowników, +1 dla pozostałych; Zręczność +2 ATK łuczniczki/łotrzyka oraz +1 OBR co 2 punkty; Kondycja +12 maks. HP; Inteligencja +2 ATK klas magicznych i +2 obrażeń zdolności; Mądrość +3 leczenia i +1 osłony; Szczęście +3 pkt proc. na krytyk (150%). Każda inwestycja zużywa jeden wspólny punkt rozwoju, obok talentów.
+- Kronika → Lista zadań: kampania, akt, zadanie poboczne, opowieści. Wybierz Idź do celu lub Podróżuj do celu — zaznaczony cel prowadzi do kolejnego zasobu, wroga, NPC lub odkrycia. Po wykonaniu cel zmienia się automatycznie; znacznik mapy i kompasu pokazuje kierunek oraz miejsce. Nie odblokowuje zamkniętych krain.
+- Migracja zapisu v1–8 do v9, zachowane postępy; nowych atrybutów nie nadpisujemy istniejącymi talentami. Pełne dwie ścieżki kampanii testowane nowym silnikiem turowym, testy wszystkich broni, trudności, atrybutów, blokad i dotykowego sterowania na arenie.
+
 ## 1.1.0-alpha — Opowieści z pogranicza
 
 - Osiem nowych wydarzeń fabularnych, po dwa w każdej z czterech krain. Pomóż uchodźcom, odnajdź zwiadowcę, uwolnij echo strażnika i poznaj historię przewoźnika. Dalsza opowieść zależy od poprzedniego wyboru i daje inną nagrodę.
@@ -95,7 +104,7 @@ Użyj medalionu bohatera → **Ekwipunek**, wybierz slot i załóż dostępny pr
 - W Pomoc można ręcznie sprawdzić, czy na GitHubie pojawiło się nowsze wydanie APK. Instalacja aktualizacji pozostaje w gestii użytkownika.
 
 ## Sterowanie
-Dotknij ziemi, aby ruszyć drużynę. Dotknij obiektu oznaczonego gwiazdą, aby odwiedzić i zbadać odkrycie. Fioletowe punkty na kompasie wskazują miejsca do odkrycia. Podejdź do złotych znaczników, aby zbierać. Bohaterowie automatycznie walczą, gdy zbliżą się do przeciwnika. Z kroniki można podejść do NPC, przyjąć zadanie i odebrać nagrodę po spełnieniu celu. Kliknij Mapa świata, aby podróżować. Drużyna -> Rozwój i formacja otwiera kartę bohatera; Osada -> Akademia i badania pozwala kupować technologie. Na PC także WASD, strzałki i lewy analog kontrolera; dotykowy interfejs zachowany na Androidzie.
+Dotknij ziemi, aby ruszyć drużynę. Dotknij obiektu oznaczonego gwiazdą, aby odwiedzić i zbadać odkrycie. Fioletowe punkty na kompasie wskazują miejsca do odkrycia. Podejdź do złotych znaczników, aby zbierać. Zbliżenie do przeciwnika otwiera osobną arenę walki turowej; dotknij bohatera, wybierz atak lub zdolność i zmieniaj postać po akcji. Z kroniki można podejść do NPC, przyjąć zadanie i odebrać nagrodę po spełnieniu celu. Kliknij Mapa świata, aby podróżować. Drużyna -> Rozwój i formacja otwiera kartę bohatera; Osada -> Akademia i badania pozwala kupować technologie. Na PC także WASD, strzałki i lewy analog kontrolera; dotykowy interfejs zachowany na Androidzie.
 
 ## Uruchomienie
 
@@ -118,6 +127,7 @@ godot --headless --script tests/combat_test.gd
 godot --headless --script tests/economy_test.gd
 godot --headless --script tests/story_test.gd
 godot --headless --script tests/chronicle_test.gd
+godot --headless --script tests/tactics_test.gd
 godot --headless --script tests/update_backup_test.gd
 godot --headless --script tests/pixel_art_test.gd
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/ui_smoke.gd
@@ -134,7 +144,9 @@ GitHub Actions sprawdza model gry (w tym pełną kampanię z realną ekonomią),
 6. [x] Rozbudowa osady, gospodarka, handel i produkcja (0.8.0).
 7. [x] Cztery akty, rozgałęziona fabuła, nowy region i dwa zakończenia (0.9.0).
 8. [x] Workflow stałego podpisu APK i mechanizm pobierania oraz sprawdzania aktualizacji (1.0.0-alpha).
-9. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
+9. [x] Arena turowa, zdolności broni, trudności, atrybuty i lista zadań (1.2.0).
+10. [ ] Rozbudowa map, urozmaicone grupy wrogów, elity i wydarzenia eksploracyjne.
+11. [ ] Opcjonalnie kooperacja — na razie priorytetem jest offline.
 
 ## Technologia
 Godot 4.8 • GDScript • GL Compatibility • konfiguracja landscape • zapis JSON z walidacją i atomowym zastąpieniem. Kod nie wymaga dodatkowego pluginu ani klucza API.

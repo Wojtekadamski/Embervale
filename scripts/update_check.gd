@@ -5,7 +5,7 @@ const ENDPOINT="https://api.github.com/repos/Wojtekadamski/Embervale/releases?pe
 const RELEASE_PREFIX="https://github.com/Wojtekadamski/Embervale/releases/tag/"
 const DOWNLOAD_PREFIX="https://github.com/Wojtekadamski/Embervale/releases/download/"
 const PACKAGE="pl.wojtekadamski.embervale"
-const BUILD=11
+const BUILD=12
 const MAX_APK=160*1024*1024
 const FILE="user://Embervale-update.apk"
 var request:HTTPRequest
